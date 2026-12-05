@@ -29,27 +29,15 @@
 
 #include "crypto/scrypt.h"
 
+#include "crypto/common.h"
 #include "crypto/hmac_sha256.h"
 #include "crypto/sha256.h"
-#include "uint256.h"
 #include "utilstrencodings.h"
 
 #include <string>
 
 #include <string.h>
 #include <stdint.h>
-
-#ifndef __FreeBSD__
-static inline void be32enc(void *pp, uint32_t x)
-{
-    uint8_t *p = (uint8_t *)pp;
-    p[3] = x & 0xff;
-    p[2] = (x >> 8) & 0xff;
-    p[1] = (x >> 16) & 0xff;
-    p[0] = (x >> 24) & 0xff;
-}
-#endif
-
 
 /**
  * PBKDF2_SHA256(passwd, passwdlen, salt, saltlen, c, buf, dkLen):
@@ -74,7 +62,7 @@ PBKDF2_SHA256(const uint8_t *passwd, size_t passwdlen, const uint8_t *salt,
     /* Iterate through the blocks. */
     for (i = 0; i * 32 < dkLen; i++) {
         /* Generate INT(i + 1). */
-        be32enc(ivec, (uint32_t)(i + 1));
+        WriteBE32(ivec, static_cast<uint32_t>(i + 1));
 
         /* Compute U_1 = PRF(P, S || INT(i)). */
         CHMAC_SHA256(PShctx).Write(ivec, 4).Finalize(U);
