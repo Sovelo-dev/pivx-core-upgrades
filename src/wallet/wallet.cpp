@@ -17,6 +17,7 @@
 #include "coincontrol.h"
 #include "evo/providertx.h"
 #include "guiinterfaceutil.h"
+#include "hash.h"
 #include "policy/policy.h"
 #include "sapling/key_io_sapling.h"
 #include "script/sign.h"
@@ -4528,8 +4529,11 @@ bool CWalletTx::AcceptToMemoryPool(CValidationState& state)
 
 std::string CWallet::GetUniqueWalletBackupName() const
 {
-    std::string name = !m_name.empty() ? SanitizeString(m_name, SAFE_CHARS_FILENAME) : "wallet_backup";
-    return strprintf("%s%s", name, FormatISO8601DateTimeForBackup(GetTime()));
+    const std::string path = database->GetPathToFile().generic_string();
+    const std::string label = SanitizeString(m_name, SAFE_CHARS_FILENAME).substr(0, 48);
+    // Legacy backup names cannot contain '~'. Keep those backups out of the new rotation.
+    return strprintf("wallet-%s~%s%s", label, Hash(path.begin(), path.end()).GetHex(),
+                     FormatISO8601DateTimeForBackup(GetTime()));
 }
 
 CWallet::CWallet(std::string name, std::unique_ptr<WalletDatabase> database) : m_name(std::move(name)), database(std::move(database))

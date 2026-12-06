@@ -839,16 +839,16 @@ void MaybeCompactWalletDB()
 }
 
 typedef std::multimap<std::time_t, fs::path> folder_set_t;
-static folder_set_t buildBackupsMapSortedByLastWrite(const std::string& strWalletFile, const fs::path& backupsDir)
+static folder_set_t buildBackupsMapSortedByLastWrite(const fs::path& newBackup)
 {
     folder_set_t folder_set;
     fs::directory_iterator end_iter;
     // Build map of backup files for current(!) wallet sorted by last write time
-    for (fs::directory_iterator dir_iter(backupsDir); dir_iter != end_iter; ++dir_iter) {
+    for (fs::directory_iterator dir_iter(newBackup.parent_path()); dir_iter != end_iter; ++dir_iter) {
         // Only check regular files
         if (fs::is_regular_file(dir_iter->status())) {
             // Only add the backups for the current wallet, e.g. wallet.dat.*
-            if(dir_iter->path().stem().string() == strWalletFile) {
+            if (dir_iter->path() != newBackup && dir_iter->path().stem() == newBackup.stem()) {
                 folder_set.insert(folder_set_t::value_type(fs::last_write_time(dir_iter->path()), *dir_iter));
             }
         }
@@ -858,7 +858,7 @@ static folder_set_t buildBackupsMapSortedByLastWrite(const std::string& strWalle
 
 static bool cleanWalletBackups(folder_set_t& folder_set, int nWalletBackups, std::string& strBackupWarning)
 {
-    // Loop backward through backup files and keep the N newest ones (1 <= N <= 10)
+    // The just-written backup is already reserved a place in the retention limit.
     int counter = 0;
     for (const std::pair<const std::time_t, fs::path>& file : reverse_iterate(folder_set)) {
         counter++;
@@ -892,10 +892,9 @@ bool AutoBackupWallet(CWallet& wallet, std::string& strBackupWarning, std::strin
     std::string strWalletFile = wallet.GetUniqueWalletBackupName();
     fs::path backupFile = backupsDir / strWalletFile;
     backupFile.make_preferred();
-    if (fs::exists(backupFile)) {
-        LogPrintf("%s\n", _("Failed to create backup, file already exists! This could happen if you restarted wallet in less than 60 seconds. You can continue if you are ok with this."));
-        return false;
-    }
+    // Multiple starts in one minute must each capture the latest wallet state.
+    for (unsigned int sequence = 1; fs::exists(backupFile); ++sequence)
+        backupFile = backupsDir / strprintf("%s-%u", strWalletFile, sequence);
 
     // Try to backup
     if (!wallet.BackupWallet(backupFile.string())) {
@@ -904,8 +903,8 @@ bool AutoBackupWallet(CWallet& wallet, std::string& strBackupWarning, std::strin
     }
 
     // Keep only 0 < nWalletBackups <= 10 backups, including the new one of course
-    folder_set_t folder_set = buildBackupsMapSortedByLastWrite(backupFile.stem().string(), backupsDir);
-    return cleanWalletBackups(folder_set, nWalletBackups, strBackupWarning);
+    folder_set_t folder_set = buildBackupsMapSortedByLastWrite(backupFile);
+    return cleanWalletBackups(folder_set, nWalletBackups - 1, strBackupWarning);
 }
 
 //
