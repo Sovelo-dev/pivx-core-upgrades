@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -96,7 +97,7 @@ public:
 };
 
 /** Get BerkeleyEnvironment and database filename given a wallet path. */
-BerkeleyEnvironment* GetWalletEnv(const fs::path& wallet_path, std::string& database_filename);
+std::shared_ptr<BerkeleyEnvironment> GetWalletEnv(const fs::path& wallet_path, std::string& database_filename);
 
 /** An instance of this class represents one database.
  * For BerkeleyDB this is just a (env, strFile) tuple.
@@ -164,7 +165,7 @@ public:
 
 private:
     /** BerkeleyDB specific */
-    BerkeleyEnvironment *env;
+    std::shared_ptr<BerkeleyEnvironment> env;
     std::string strFile;
 
     /** Return whether this database handle is a dummy for testing.
@@ -184,7 +185,7 @@ protected:
     DbTxn* activeTxn;
     bool fReadOnly;
     bool fFlushOnClose;
-    BerkeleyEnvironment *env;
+    std::shared_ptr<BerkeleyEnvironment> env;
 
 public:
     explicit BerkeleyBatch(BerkeleyDatabase& database, const char* pszMode = "r+", bool fFlushOnCloseIn=true);

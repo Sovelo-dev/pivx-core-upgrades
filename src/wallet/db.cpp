@@ -52,7 +52,19 @@ void CheckUniqueFileid(const BerkeleyEnvironment& env, const std::string& filena
 }
 
 RecursiveMutex cs_db;
-std::map<std::string, BerkeleyEnvironment> g_dbenvs; //!< Map from directory name to open db environment.
+// Keep verified environments open between startup verification and wallet loading.
+std::map<std::string, std::shared_ptr<BerkeleyEnvironment>> g_dbenvs;
+
+void ReleaseWalletEnv(std::shared_ptr<BerkeleyEnvironment>& env)
+{
+    AssertLockHeld(cs_db);
+    // Close only when the registry and this handle are the remaining owners.
+    if (env.use_count() == 2) {
+        env->Flush(true);
+        g_dbenvs.erase(env->Directory().string());
+    }
+    env.reset();
+}
 } // namespace
 
 bool WalletDatabaseFileId::operator==(const WalletDatabaseFileId& rhs) const
@@ -60,7 +72,7 @@ bool WalletDatabaseFileId::operator==(const WalletDatabaseFileId& rhs) const
     return memcmp(value, &rhs.value, sizeof(value)) == 0;
 }
 
-BerkeleyEnvironment* GetWalletEnv(const fs::path& wallet_path, std::string& database_filename)
+std::shared_ptr<BerkeleyEnvironment> GetWalletEnv(const fs::path& wallet_path, std::string& database_filename)
 {
     fs::path env_directory;
     if (fs::is_regular_file(wallet_path)) {
@@ -76,11 +88,10 @@ BerkeleyEnvironment* GetWalletEnv(const fs::path& wallet_path, std::string& data
         database_filename = "wallet.dat";
     }
     LOCK(cs_db);
-    // Note: An unused temporary BerkeleyEnvironment object may be created inside the
-    // emplace function if the key already exists. This is a little inefficient,
-    // but not a big concern since the map will be changed in the future to hold
-    // pointers instead of objects, anyway.
-    return &g_dbenvs.emplace(std::piecewise_construct, std::forward_as_tuple(env_directory.string()), std::forward_as_tuple(env_directory)).first->second;
+    const std::string path = env_directory.string();
+    auto it = g_dbenvs.find(path);
+    if (it != g_dbenvs.end()) return it->second;
+    return g_dbenvs.emplace(path, std::make_shared<BerkeleyEnvironment>(env_directory)).first->second;
 }
 
 //
@@ -254,7 +265,7 @@ BerkeleyEnvironment::VerifyResult BerkeleyEnvironment::Verify(const std::string&
 bool BerkeleyBatch::Recover(const fs::path& file_path, void *callbackDataIn, bool (*recoverKVcallback)(void* callbackData, CDataStream ssKey, CDataStream ssValue), std::string& newFilename)
 {
     std::string filename;
-    BerkeleyEnvironment* env = GetWalletEnv(file_path, filename);
+    auto env = GetWalletEnv(file_path, filename);
 
     // Recovery procedure:
     // move wallet file to walletfilename.timestamp.bak
@@ -322,7 +333,7 @@ bool BerkeleyBatch::Recover(const fs::path& file_path, void *callbackDataIn, boo
 bool BerkeleyBatch::VerifyEnvironment(const fs::path& file_path, std::string& errorStr)
 {
     std::string walletFile;
-    BerkeleyEnvironment* env = GetWalletEnv(file_path, walletFile);
+    auto env = GetWalletEnv(file_path, walletFile);
     fs::path walletDir = env->Directory();
 
     LogPrintf("Using BerkeleyDB version %s\n", DbEnv::version(0, 0, 0));
@@ -344,7 +355,7 @@ bool BerkeleyBatch::VerifyEnvironment(const fs::path& file_path, std::string& er
 bool BerkeleyBatch::VerifyDatabaseFile(const fs::path& file_path, std::string& warningStr, std::string& errorStr, BerkeleyEnvironment::recoverFunc_type recoverFunc)
 {
     std::string walletFile;
-    BerkeleyEnvironment* env = GetWalletEnv(file_path, walletFile);
+    auto env = GetWalletEnv(file_path, walletFile);
     fs::path walletDir = env->Directory();
 
     if (fs::exists(walletDir / walletFile))
@@ -447,10 +458,6 @@ BerkeleyBatch::BerkeleyBatch(BerkeleyDatabase& database, const char* pszMode, bo
 {
     fReadOnly = (!strchr(pszMode, '+') && !strchr(pszMode, 'w'));
     fFlushOnClose = fFlushOnCloseIn;
-    env = database.env;
-    if (database.IsDummy()) {
-        return;
-    }
     const std::string &strFilename = database.strFile;
 
     bool fCreate = strchr(pszMode, 'c') != nullptr;
@@ -460,6 +467,8 @@ BerkeleyBatch::BerkeleyBatch(BerkeleyDatabase& database, const char* pszMode, bo
 
     {
         LOCK(cs_db);
+        env = database.env;
+        if (!env) return;
         if (!env->Open(false /* retry */))
             throw std::runtime_error("BerkeleyBatch: Failed to open database environment.");
 
@@ -503,8 +512,8 @@ BerkeleyBatch::BerkeleyBatch(BerkeleyDatabase& database, const char* pszMode, bo
             // be implemented, so no equality checks are needed at all. (Newer
             // versions of BDB have an set_lk_exclusive method for this
             // purpose, but the older version we use does not.)
-            for (const auto& env : g_dbenvs) {
-                CheckUniqueFileid(env.second, strFilename, *pdb_temp, this->env->m_fileids[strFilename]);
+            for (const auto& item : g_dbenvs) {
+                CheckUniqueFileid(*item.second, strFilename, *pdb_temp, env->m_fileids[strFilename]);
             }
 
             pdb = pdb_temp.release();
@@ -524,7 +533,7 @@ BerkeleyBatch::BerkeleyBatch(BerkeleyDatabase& database, const char* pszMode, bo
 
 void BerkeleyBatch::Flush()
 {
-    if (activeTxn)
+    if (!env || activeTxn)
         return;
 
     // Flush database activity from memory pool to disk log
@@ -555,8 +564,9 @@ void BerkeleyBatch::Close()
     {
         LOCK(cs_db);
         --env->mapFileUseCount[strFile];
+        env->m_db_in_use.notify_all();
+        ReleaseWalletEnv(env);
     }
-    env->m_db_in_use.notify_all();
 }
 
 void BerkeleyEnvironment::CloseDb(const std::string& strFile)
@@ -601,14 +611,12 @@ void BerkeleyEnvironment::ReloadDbEnv()
 
 bool BerkeleyBatch::Rewrite(BerkeleyDatabase& database, const char* pszSkip)
 {
-    if (database.IsDummy()) {
-        return true;
-    }
-    BerkeleyEnvironment *env = database.env;
     const std::string& strFile = database.strFile;
     while (true) {
         {
             LOCK(cs_db);
+            const auto& env = database.env;
+            if (!env) return true;
             if (!env->mapFileUseCount.count(strFile) || env->mapFileUseCount[strFile] == 0) {
                 // Flush log data to the dat file
                 env->CloseDb(strFile);
@@ -731,15 +739,13 @@ void BerkeleyEnvironment::Flush(bool fShutdown)
 
 bool BerkeleyBatch::PeriodicFlush(BerkeleyDatabase& database)
 {
-    if (database.IsDummy()) {
-        return true;
-    }
     bool ret = false;
-    BerkeleyEnvironment *env = database.env;
     const std::string& strFile = database.strFile;
     TRY_LOCK(cs_db, lockDb);
     if (lockDb)
     {
+        const auto& env = database.env;
+        if (!env) return true;
         // Don't do this if any databases are in use
         int nRefCount = 0;
         std::map<std::string, int>::iterator mi = env->mapFileUseCount.begin();
@@ -776,13 +782,11 @@ bool BerkeleyDatabase::Rewrite(const char* pszSkip)
 
 bool BerkeleyDatabase::Backup(const std::string& strDest)
 {
-    if (IsDummy()) {
-        return false;
-    }
     while (true)
     {
         {
             LOCK(cs_db);
+            if (!env) return false;
             if (!env->mapFileUseCount.count(strFile) || env->mapFileUseCount[strFile] == 0)
             {
                 // Flush log data to the dat file
@@ -821,20 +825,14 @@ bool BerkeleyDatabase::Backup(const std::string& strDest)
 
 void BerkeleyDatabase::Flush(bool shutdown)
 {
-    if (!IsDummy()) {
-        env->Flush(shutdown);
-        if (shutdown) {
-            LOCK(cs_db);
-            g_dbenvs.erase(env->Directory().string());
-            env = nullptr;
-        } else {
-            // TODO: To avoid g_dbenvs.erase erasing the environment prematurely after the
-            // first database shutdown when multiple databases are open in the same
-            // environment, should replace raw database `env` pointers with shared or weak
-            // pointers, or else separate the database and environment shutdowns so
-            // environments can be shut down after databases.
-            env->m_fileids.erase(strFile);
-        }
+    LOCK(cs_db);
+    if (!env) return;
+    env->Flush(false);
+    if (shutdown) {
+        // Flush removes the use count for idle files. Keep duplicate-file
+        // protection for a batch that is still using this database.
+        if (!env->mapFileUseCount.count(strFile)) env->m_fileids.erase(strFile);
+        ReleaseWalletEnv(env);
     }
 }
 

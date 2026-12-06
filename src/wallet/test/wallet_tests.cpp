@@ -40,6 +40,39 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
 static const CWallet testWallet("dummy", WalletDatabase::CreateDummy());
 static std::vector<COutput> vCoins;
 
+BOOST_AUTO_TEST_CASE(shared_wallet_environment_shutdown)
+{
+    // Existing wallet files in one directory share a Berkeley DB environment.
+    const fs::path firstPath = GetDataDir() / "restored-0";
+    const fs::path secondPath = GetDataDir() / "restored-1";
+    BOOST_REQUIRE(fsbridge::ofstream(firstPath).good());
+    BOOST_REQUIRE(fsbridge::ofstream(secondPath).good());
+    BerkeleyDatabase first(firstPath, true /* mock */);
+    BerkeleyDatabase second(secondPath);
+    std::string filename;
+    BOOST_REQUIRE(GetWalletEnv(secondPath, filename)->IsInitialized());
+    first.Flush(false);
+    second.Flush(false);
+    first.Flush(true);
+    first.Flush(true); // A closed handle can be flushed again.
+    BOOST_REQUIRE(GetWalletEnv(secondPath, filename)->IsInitialized());
+    {
+        BerkeleyBatch batch(second, "c+");
+        BOOST_REQUIRE(batch.Write(std::string("marker"), 42));
+        second.Flush(true);
+        BOOST_REQUIRE(GetWalletEnv(secondPath, filename)->IsInitialized());
+        int value = 0;
+        BOOST_REQUIRE(batch.Read(std::string("marker"), value));
+        BOOST_CHECK_EQUAL(value, 42);
+        batch.Close();
+        batch.Flush();
+    }
+    // Looking up the path creates a new registry entry. Release it after the check.
+    BerkeleyDatabase probe(secondPath);
+    BOOST_CHECK(!GetWalletEnv(secondPath, filename)->IsInitialized());
+    probe.Flush(true);
+}
+
 BOOST_AUTO_TEST_CASE(upgrade_exchange_address_book)
 {
     for (bool relabeled : {false, true}) {
