@@ -211,12 +211,13 @@ CallResult<CTxDestination> CWallet::getNewAddress(const std::string& addressLabe
         return CallResult<CTxDestination>(std::string(
                         _("Keypool ran out, please call keypoolrefill first, or unlock the wallet.")));
     }
-    CKeyID keyID = newKey.GetID();
-
-    if (!SetAddressBook(keyID, addressLabel, purpose))
+    const CKeyID keyID = newKey.GetID();
+    const CTxDestination dest = addrType == CChainParams::EXCHANGE_ADDRESS
+        ? CTxDestination(CExchangeKeyID(keyID)) : CTxDestination(keyID);
+    if (!SetAddressBook(dest, addressLabel, purpose))
         throw std::runtime_error("CWallet::getNewAddress() : SetAddressBook failed");
 
-    return CallResult<CTxDestination>(CTxDestination(keyID));
+    return CallResult<CTxDestination>(dest);
 }
 
 int64_t CWallet::GetKeyCreationTime(const CWDestination& dest)
@@ -3603,6 +3604,9 @@ DBErrors CWallet::LoadWallet(bool& fFirstRunRet)
     if (nLoadWalletRet != DB_LOAD_OK)
         return nLoadWalletRet;
 
+    if (!UpgradeLegacyExchangeAddresses())
+        return DB_LOAD_FAIL;
+
     uiInterface.LoadWallet(this);
 
     return DB_LOAD_OK;
@@ -3638,6 +3642,71 @@ std::string CWallet::ParseIntoAddress(const CWDestination& dest, const std::stri
         addrType = CChainParams::PUBKEY_ADDRESS;
     }
     return Standard::EncodeDestination(dest, addrType);
+}
+
+bool CWallet::UpgradeLegacyExchangeAddresses()
+{
+    AssertLockHeld(cs_wallet);
+    std::map<CKeyID, bool> usedAsOrdinaryAddress;
+    for (const auto& record : mapAddressBook) {
+        if (record.second.purpose != "exchange") continue;
+        const auto* dest = Standard::GetTransparentDestination(record.first);
+        const auto* key = dest ? boost::get<CKeyID>(dest) : nullptr;
+        if (key) usedAsOrdinaryAddress.emplace(*key, false);
+    }
+    if (usedAsOrdinaryAddress.empty()) return true;
+
+    // Older RPCs also handed out the plain address. Preserve its receipt history
+    // if anyone actually paid it, even if all those outputs have since been spent.
+    for (const auto& tx : mapWallet) {
+        for (const auto& output : tx.second.tx->vout) {
+            CTxDestination dest;
+            if (!ExtractDestination(output.scriptPubKey, dest)) continue;
+            const auto* key = boost::get<CKeyID>(&dest);
+            if (!key) continue;
+            auto it = usedAsOrdinaryAddress.find(*key);
+            if (it != usedAsOrdinaryAddress.end()) it->second = true;
+        }
+    }
+
+    for (const auto& usage : usedAsOrdinaryAddress) {
+        const CTxDestination plain{usage.first};
+        const CTxDestination exchange{CExchangeKeyID(usage.first)};
+        auto legacy = mapAddressBook.find(plain);
+        const std::string oldAddress = EncodeDestination(plain);
+        const std::string newAddress = EncodeDestination(exchange);
+        auto entry = legacy->second;
+        entry.purpose = AddressBook::AddressBookPurpose::EXCHANGE_ADDRESS;
+
+        WalletBatch batch(*database);
+        if (!batch.TxnBegin()) return false;
+        // setlabel and destination metadata may already exist under the issued address.
+        auto existing = mapAddressBook.find(exchange);
+        if (existing != mapAddressBook.end()) {
+            batch.ReadName(newAddress, entry.name);
+            entry.destdata = existing->second.destdata;
+            entry.destdata.insert(legacy->second.destdata.begin(), legacy->second.destdata.end());
+        }
+        bool ok = batch.WriteName(newAddress, entry.name) && batch.WritePurpose(newAddress, entry.purpose);
+        if (usage.second) {
+            ok = ok && batch.WritePurpose(oldAddress, AddressBook::AddressBookPurpose::RECEIVE);
+        } else {
+            ok = ok && batch.EraseName(oldAddress) && batch.ErasePurpose(oldAddress);
+        }
+        for (const auto& item : legacy->second.destdata) {
+            ok = ok && batch.WriteDestData(newAddress, item.first, entry.destdata.at(item.first));
+            if (!usage.second) ok = ok && batch.EraseDestData(oldAddress, item.first);
+        }
+        if (!ok) {
+            batch.TxnAbort();
+            return false;
+        }
+        if (!batch.TxnCommit()) return false;
+        mapAddressBook[exchange] = std::move(entry);
+        if (usage.second) legacy->second.purpose = AddressBook::AddressBookPurpose::RECEIVE;
+        else mapAddressBook.erase(legacy);
+    }
+    return true;
 }
 
 bool CWallet::SetAddressBook(const CWDestination& address, const std::string& strName, const std::string& strPurpose)

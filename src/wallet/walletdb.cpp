@@ -67,6 +67,11 @@ namespace DBKeys {
 // WalletBatch
 //
 
+bool WalletBatch::ReadName(const std::string& strAddress, std::string& strName)
+{
+    return m_batch.Read(std::make_pair(DBKeys::NAME, strAddress), strName);
+}
+
 bool WalletBatch::WriteName(const std::string& strAddress, const std::string& strName)
 {
     return WriteIC(std::make_pair(std::string(DBKeys::NAME), strAddress), strName);

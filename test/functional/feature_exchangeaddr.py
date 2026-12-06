@@ -75,7 +75,7 @@ class ExchangeAddrTest(PivxTestFramework):
         self.nodes[0].generate(1)
 
         # Get addresses for testing
-        ex_addr_2 = self.nodes[1].getnewexchangeaddress()
+        ex_addr_2 = self.nodes[1].getnewexchangeaddress("exchange receipts")
         t_addr_2 = self.nodes[0].getnewaddress()
 
         # Attempt to send funds from transparent address to exchange address pre-upgrade activation
@@ -83,6 +83,20 @@ class ExchangeAddrTest(PivxTestFramework):
         self.nodes[0].generate(6)
         self.sync_all()
 
+        def check_receipt():
+            wallet = self.nodes[1]
+            assert_equal(wallet.getaddressesbylabel("exchange receipts"),
+                         {ex_addr_2: {"purpose": "exchange_address"}})
+            assert_equal(wallet.getreceivedbyaddress(ex_addr_2), Decimal(2))
+            [receipt] = wallet.listreceivedbyaddress(1, False, False, ex_addr_2)
+            assert_equal((receipt["address"], receipt["amount"]), (ex_addr_2, Decimal(2)))
+            assert_equal([r for r in wallet.listreceivedbyaddress() if r["label"] == "exchange receipts"],
+                         [receipt])
+
+        check_receipt()
+        self.restart_node(1)
+        self.connect_nodes(0, 1)
+        check_receipt()
 
         # Verify balance
         node_bal = self.nodes[1].getbalance()

@@ -307,11 +307,7 @@ UniValue getaddressesbylabel(const JSONRPCRequest& request)
     for (auto it = pwallet->NewAddressBookIterator(); it.IsValid(); it.Next()) {
         auto addrBook = it.GetValue();
         if (addrBook.name == label) {
-            if (!addrBook.isShielded()) {
-                ret.pushKV(EncodeDestination(*it.GetCTxDestKey(), AddressBook::IsColdStakingPurpose(addrBook.purpose), AddressBook::IsExchangePurpose(addrBook.purpose)), AddressBookDataToJSON(addrBook, false));
-            } else {
-                ret.pushKV(Standard::EncodeDestination(*it.GetShieldedDestKey()), AddressBookDataToJSON(addrBook, false));
-            }
+            ret.pushKV(CWallet::ParseIntoAddress(*it.GetDestKey(), addrBook.purpose), AddressBookDataToJSON(addrBook, false));
         }
     }
 
@@ -553,7 +549,8 @@ UniValue getnewexchangeaddress(const JSONRPCRequest& request)
 
     LOCK2(cs_main, pwallet->cs_wallet);
 
-    return EncodeDestination(GetNewAddressFromLabel(pwallet, "exchange", request.params, CChainParams::EXCHANGE_ADDRESS), CChainParams::EXCHANGE_ADDRESS);
+    return EncodeDestination(GetNewAddressFromLabel(pwallet, AddressBook::AddressBookPurpose::EXCHANGE_ADDRESS,
+                                                   request.params, CChainParams::EXCHANGE_ADDRESS));
 }
 
 UniValue getnewstakingaddress(const JSONRPCRequest& request)
@@ -2658,7 +2655,8 @@ static UniValue ListReceived(CWallet* const pwallet, const UniValue& params, boo
         if (!dest) continue;
 
         const auto &address = *dest;
-        const std::string &label = itAddrBook.GetValue().name;
+        const auto addrBook = itAddrBook.GetValue();
+        const std::string& label = addrBook.name;
         auto it = mapTally.find(address);
         if (it == mapTally.end() && !fIncludeEmpty) {
             continue;
@@ -2677,12 +2675,12 @@ static UniValue ListReceived(CWallet* const pwallet, const UniValue& params, boo
             tallyitem& _item = label_tally[label];
             _item.nAmount += nAmount;
             _item.nConf = std::min(_item.nConf, nConf);
-            _item.fIsWatchonly = fIsWatchonly;
+            _item.fIsWatchonly |= fIsWatchonly;
         } else {
             UniValue obj(UniValue::VOBJ);
             if (fIsWatchonly)
                 obj.pushKV("involvesWatchonly", true);
-            obj.pushKV("address", EncodeDestination(address, AddressBook::IsColdStakingPurpose(label), AddressBook::IsExchangePurpose(label)));
+            obj.pushKV("address", CWallet::ParseIntoAddress(address, addrBook.purpose));
             obj.pushKV("amount", ValueFromAmount(nAmount));
             if (nConf == std::numeric_limits<int>::max()) nConf = 0;
             obj.pushKV("confirmations", nConf);

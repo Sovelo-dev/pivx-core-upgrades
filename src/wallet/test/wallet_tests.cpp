@@ -6,6 +6,7 @@
 #include "wallet/test/wallet_test_fixture.h"
 
 #include "consensus/merkle.h"
+#include "key_io.h"
 #include "rpc/server.h"
 #include "txmempool.h"
 #include "validation.h"
@@ -38,6 +39,68 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
 
 static const CWallet testWallet("dummy", WalletDatabase::CreateDummy());
 static std::vector<COutput> vCoins;
+
+BOOST_AUTO_TEST_CASE(upgrade_exchange_address_book)
+{
+    for (bool relabeled : {false, true}) {
+        CKey key;
+        key.MakeNewKey(true);
+        const CKeyID id = key.GetPubKey().GetID();
+        const CTxDestination exchange{CExchangeKeyID(id)};
+        const std::string oldAddress = EncodeDestination(id);
+        const std::string newAddress = EncodeDestination(exchange);
+        {
+            WalletBatch batch(m_wallet.GetDBHandle());
+            BOOST_REQUIRE(batch.WriteName(oldAddress, "original"));
+            BOOST_REQUIRE(batch.WritePurpose(oldAddress, "exchange"));
+            BOOST_REQUIRE(batch.WriteDestData(oldAddress, "legacy", "kept"));
+            if (relabeled) {
+                BOOST_REQUIRE(batch.WriteName(newAddress, ""));
+                BOOST_REQUIRE(batch.WriteDestData(newAddress, "legacy", "updated"));
+            }
+        }
+        bool firstRun;
+        BOOST_REQUIRE_EQUAL(m_wallet.LoadWallet(firstRun), DB_LOAD_OK);
+        BOOST_CHECK(!m_wallet.HasAddressBook(CTxDestination(id)));
+        auto entry = m_wallet.GetAddressBookEntry(exchange);
+        BOOST_REQUIRE(entry);
+        BOOST_CHECK_EQUAL(entry->name, relabeled ? "" : "original");
+        BOOST_CHECK_EQUAL(entry->purpose, AddressBook::AddressBookPurpose::EXCHANGE_ADDRESS);
+        BOOST_CHECK_EQUAL(entry->destdata.at("legacy"), relabeled ? "updated" : "kept");
+        WalletBatch stored(m_wallet.GetDBHandle());
+        std::string name;
+        BOOST_CHECK(!stored.ReadName(oldAddress, name));
+        BOOST_REQUIRE(stored.ReadName(newAddress, name));
+        BOOST_CHECK_EQUAL(name, entry->name);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(upgrade_exchange_address_with_plain_receipts)
+{
+    CKey key;
+    key.MakeNewKey(true);
+    const CKeyID id = key.GetPubKey().GetID();
+    const CTxDestination plain{id};
+    const CTxDestination exchange{CExchangeKeyID(id)};
+    {
+        WalletBatch batch(m_wallet.GetDBHandle());
+        BOOST_REQUIRE(batch.WriteName(EncodeDestination(plain), "both"));
+        BOOST_REQUIRE(batch.WritePurpose(EncodeDestination(plain), "exchange"));
+        CMutableTransaction tx;
+        tx.vin.emplace_back(COutPoint(uint256(), 999));
+        tx.vout.emplace_back(COIN, GetScriptForDestination(plain));
+        BOOST_REQUIRE(batch.WriteTx(CWalletTx(&m_wallet, MakeTransactionRef(std::move(tx)))));
+    }
+    bool firstRun;
+    BOOST_REQUIRE_EQUAL(m_wallet.LoadWallet(firstRun), DB_LOAD_OK);
+    const auto ordinary = m_wallet.GetAddressBookEntry(plain);
+    const auto issued = m_wallet.GetAddressBookEntry(exchange);
+    BOOST_REQUIRE(ordinary && issued);
+    BOOST_CHECK_EQUAL(ordinary->purpose, AddressBook::AddressBookPurpose::RECEIVE);
+    BOOST_CHECK_EQUAL(issued->purpose, AddressBook::AddressBookPurpose::EXCHANGE_ADDRESS);
+    BOOST_CHECK_EQUAL(ordinary->name, "both");
+    BOOST_CHECK_EQUAL(issued->name, "both");
+}
 
 static void add_coin(const CAmount& nValue, int nAge = 6*24, bool fIsFromMe = false, int nInput=0)
 {

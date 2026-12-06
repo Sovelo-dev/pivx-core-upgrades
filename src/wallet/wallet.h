@@ -673,6 +673,7 @@ private:
 
     //! Destination --> label/purpose mapping.
     std::map<CWDestination, AddressBook::CAddressBookData> mapAddressBook;
+    bool UpgradeLegacyExchangeAddresses();
 
 public:
 

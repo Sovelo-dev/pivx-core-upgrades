@@ -161,5 +161,29 @@ class ReceivedByTest(PivxTestFramework):
         balance = self.nodes[1].getreceivedbylabel("mynewlabel")
         assert_equal(balance, Decimal("0.0"))
 
+        self.log.info("Receipt formatting follows the address purpose, including for reserved-looking labels")
+        for method, label in ((self.nodes[1].getnewstakingaddress, "test-staker"),
+                              (self.nodes[1].getnewaddress, "coldstaking")):
+            issued = method(label)
+            rows = self.nodes[1].listreceivedbyaddress(0, True, False, issued)
+            assert_equal([row["address"] for row in rows], [issued])
+            assert_equal(list(self.nodes[1].getaddressesbylabel(label)), [issued])
+
+        # Each wallet watches the other's address. The two ownership flags occur
+        # in opposite orders over the same address-book keys.
+        label = "mixed-ownership"
+        a, b = self.nodes
+        owned_a, owned_b = a.getnewaddress(label), b.getnewaddress(label)
+        a.importaddress(owned_b, label, False)
+        b.importaddress(owned_a, label, False)
+        a.sendmany("", {owned_a: 1, owned_b: 2})
+        a.generate(1)
+        self.sync_all()
+        for node in self.nodes:
+            assert_array_result(node.listreceivedbylabel(1, False, True), {"label": label},
+                                {"amount": Decimal(3), "involvesWatchonly": True})
+            owned = next(r for r in node.listreceivedbylabel() if r["label"] == label)
+            assert "involvesWatchonly" not in owned
+
 if __name__ == '__main__':
     ReceivedByTest().main()
