@@ -10,6 +10,7 @@
 
 #include "util/system.h"
 #include "uritests.h"
+#include "stakecharttests.h"
 
 #include <QCoreApplication>
 #include <QObject>
@@ -44,6 +45,10 @@ int main(int argc, char *argv[])
 
     URITests test1;
     if (QTest::qExec(&test1) != 0)
+        fInvalid = true;
+
+    StakeChartTests stakeCharts;
+    if (QTest::qExec(&stakeCharts) != 0)
         fInvalid = true;
 
     return fInvalid;

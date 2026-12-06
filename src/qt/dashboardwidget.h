@@ -12,6 +12,8 @@
 #include "transactiontablemodel.h"
 #include "txviewholder.h"
 
+#include "amount.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <QWidget>
@@ -76,7 +78,26 @@ enum ChartShowType {
 
 class ChartData {
 public:
-    ChartData() {}
+    void addReward(int bucket, bool masternode, qint64 amount)
+    {
+        auto& totals = amountsByCache[bucket];
+        if (masternode) totals.second += amount;
+        else totals.first += amount;
+    }
+
+    bool hasMasternodeRewards() const { return totalMN > 0; }
+
+    void appendBucket(int bucket)
+    {
+        const auto amounts = amountsByCache.value(bucket);
+        totalPiv += amounts.first;
+        totalMN += amounts.second;
+        const qreal stake = static_cast<qreal>(amounts.first) / COIN;
+        const qreal reward = static_cast<qreal>(amounts.second) / COIN;
+        valuesPiv.append(stake);
+        valuesMN.append(reward);
+        maxValue = std::max(maxValue, std::max(stake, reward));
+    }
 
     QMap<int, std::pair<qint64, qint64>> amountsByCache;
     qreal maxValue = 0;
@@ -165,7 +186,6 @@ private:
     int yearFilter{0};
     int monthFilter{0};
     int dayStart{1};
-    bool hasMNRewards{false};
 
     ChartData* chartData{nullptr};
     bool hasStakes{false};
@@ -177,7 +197,7 @@ private:
     bool refreshChart();
     void tryChartRefresh();
     void updateStakeFilter();
-    QMap<int, std::pair<qint64, qint64>> getAmountBy();
+    void collectRewards(ChartData& data);
     bool loadChartData(bool withMonthNames);
     void updateAxisX(const QStringList *arg = nullptr);
     void setChartShow(ChartShowType type);

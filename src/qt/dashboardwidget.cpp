@@ -484,56 +484,29 @@ void DashboardWidget::changeChartColors()
 void DashboardWidget::updateStakeFilter()
 {
     if (!stakesFilter) return;
-    if (chartShow != ALL) {
-        bool filterByMonth = false;
-        if (monthFilter != 0 && chartShow == MONTH) {
-            filterByMonth = true;
-        }
-        if (yearFilter != 0) {
-            if (filterByMonth) {
-                QDate monthFirst = QDate(yearFilter, monthFilter, 1);
-                QDate monthLast = QDate(yearFilter, monthFilter, monthFirst.daysInMonth());
-                stakesFilter->setDateRange(
-                        QDateTime(monthFirst),
-                        QDateTime(monthLast).addSecs(86399) // last second of the day
-                );
-            } else {
-                stakesFilter->setDateRange(
-                        QDateTime(QDate(yearFilter, 1, 1)),
-                        QDateTime(QDate(yearFilter, 12, 31))
-                );
-            }
-        } else if (filterByMonth) {
-            QDate currentDate = QDate::currentDate();
-            QDate monthFirst = QDate(currentDate.year(), monthFilter, 1);
-            stakesFilter->setDateRange(
-                    QDateTime(monthFirst),
-                    QDateTime(QDate(currentDate.year(), monthFilter, monthFirst.daysInMonth()))
-            );
-            ui->comboBoxYears->setCurrentText(QString::number(currentDate.year()));
-        } else {
-            stakesFilter->clearDateRange();
-        }
-    } else {
+    const int month = chartShow == MONTH ? monthFilter : 0;
+    if (chartShow == ALL || (!yearFilter && !month)) {
         stakesFilter->clearDateRange();
+        return;
     }
+    const int year = yearFilter ? yearFilter : QDate::currentDate().year();
+    stakesFilter->setCalendarPeriod(year, month);
+    if (!yearFilter) ui->comboBoxYears->setCurrentText(QString::number(year));
 }
 
-// pair PIV, MN Reward
-QMap<int, std::pair<qint64, qint64>> DashboardWidget::getAmountBy()
+void DashboardWidget::collectRewards(ChartData& data)
 {
     if (filterUpdateNeeded) {
         filterUpdateNeeded = false;
         updateStakeFilter();
     }
     const int size = stakesFilter->rowCount();
-    QMap<int, std::pair<qint64, qint64>> amountBy;
     // Get all the stakes
     for (int i = 0; i < size; ++i) {
         QModelIndex modelIndex = stakesFilter->index(i, TransactionTableModel::ToAddress);
         qint64 amount = llabs(modelIndex.data(TransactionTableModel::AmountRole).toLongLong());
         QDate date = modelIndex.data(TransactionTableModel::DateRole).toDateTime().date();
-        bool isPiv = modelIndex.data(TransactionTableModel::TypeRole).toInt() != TransactionRecord::MNReward;
+        const bool masternode = modelIndex.data(TransactionTableModel::TypeRole).toInt() == TransactionRecord::MNReward;
 
         int time = 0;
         switch (chartShow) {
@@ -551,23 +524,10 @@ QMap<int, std::pair<qint64, qint64>> DashboardWidget::getAmountBy()
             }
             default:
                 inform(tr("Error loading chart, invalid show option"));
-                return amountBy;
+                return;
         }
-        if (amountBy.contains(time)) {
-            if (isPiv) {
-                amountBy[time].first += amount;
-            } else
-                amountBy[time].second += amount;
-        } else {
-            if (isPiv) {
-                amountBy[time] = std::make_pair(amount, 0);
-            } else {
-                amountBy[time] = std::make_pair(0, amount);
-                hasMNRewards = true;
-            }
-        }
+        data.addReward(time, masternode, amount);
     }
-    return amountBy;
 }
 
 bool DashboardWidget::loadChartData(bool withMonthNames)
@@ -578,7 +538,7 @@ bool DashboardWidget::loadChartData(bool withMonthNames)
     }
 
     chartData = new ChartData();
-    chartData->amountsByCache = getAmountBy(); // pair PIV, MN Reward
+    collectRewards(*chartData);
 
     std::pair<int,int> range = getChartRange(chartData->amountsByCache);
     if (range.first == 0 && range.second == 0) {
@@ -591,25 +551,8 @@ bool DashboardWidget::loadChartData(bool withMonthNames)
 
     for (int j = range.first; j < range.second; j++) {
         int num = (isOrderedByMonth && j > daysInMonth) ? (j % daysInMonth) : j;
-        qreal piv = 0;
-        qreal mn = 0;
-        if (chartData->amountsByCache.contains(num)) {
-            std::pair <qint64, qint64> pair = chartData->amountsByCache[num];
-            piv = (pair.first != 0) ? pair.first / 100000000 : 0;
-            mn = (pair.second != 0) ? pair.second / 100000000 : 0;
-            chartData->totalPiv += pair.first;
-            chartData->totalMN += pair.second;
-        }
-
+        chartData->appendBucket(num);
         chartData->xLabels << ((withMonthNames) ? monthsNames[num - 1] : QString::number(num));
-
-        chartData->valuesPiv.append(piv);
-        chartData->valuesMN.append(mn);
-
-        int max = std::max(piv, mn);
-        if (max > chartData->maxValue) {
-            chartData->maxValue = max;
-        }
     }
 
     return true;
@@ -666,9 +609,7 @@ void DashboardWidget::onChartRefreshed()
     }
     // init sets
     set0 = new QBarSet(tr("Stakes"));
-    set1 = new QBarSet(tr("MN"));
     set0->setColor(QColor(92,75,125));
-    set1->setColor(QColor(176,136,255));
 
     if (!series) {
         series = new QBarSeries();
@@ -678,7 +619,6 @@ void DashboardWidget::onChartRefreshed()
     series->attachAxis(axisY);
 
     set0->append(chartData->valuesPiv);
-    set1->append(chartData->valuesMN);
 
     // Total
     nDisplayUnit = walletModel->getOptionsModel()->getDisplayUnit();
@@ -694,8 +634,13 @@ void DashboardWidget::onChartRefreshed()
     ui->labelAmountMN->setText(GUIUtil::formatBalance(chartData->totalMN, nDisplayUnit));
 
     series->append(set0);
-    if (hasMNRewards)
+    set1 = nullptr;
+    if (chartData->hasMasternodeRewards()) {
+        set1 = new QBarSet(tr("MN"));
+        set1->setColor(QColor(176,136,255));
+        set1->append(chartData->valuesMN);
         series->append(set1);
+    }
 
     // bar width
     if (chartShow == YEAR)

@@ -4,9 +4,10 @@
 bin_PROGRAMS += qt/test/test_pivx-qt
 TESTS += qt/test/test_pivx-qt
 
-TEST_QT_MOC_CPP = qt/test/moc_uritests.cpp
+TEST_QT_MOC_CPP = qt/test/moc_uritests.cpp qt/test/moc_stakecharttests.cpp
 
 TEST_QT_H = \
+  qt/test/stakecharttests.h \
   qt/test/uritests.h
 
 qt_test_test_pivx_qt_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BITCOIN_QT_INCLUDES) \
@@ -14,6 +15,7 @@ qt_test_test_pivx_qt_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BITCOIN_QT_
 
 qt_test_test_pivx_qt_SOURCES = \
   qt/test/test_main.cpp \
+  qt/test/stakecharttests.cpp \
   qt/test/uritests.cpp \
   $(TEST_QT_H)
 

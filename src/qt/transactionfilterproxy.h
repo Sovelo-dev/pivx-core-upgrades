@@ -37,9 +37,9 @@ public:
     };
 
     void setDateRange(const QDateTime& from, const QDateTime& to);
+    void setCalendarPeriod(int year, int month = 0);
     void clearDateRange() {
-        if (dateFrom != MIN_DATE || dateTo == MAX_DATE)
-            setDateRange(MIN_DATE, MAX_DATE);
+        setDateRange(MIN_DATE, MAX_DATE);
     }
 
     /**

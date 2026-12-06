@@ -56,6 +56,14 @@ bool TransactionFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex& 
     return true;
 }
 
+void TransactionFilterProxy::setCalendarPeriod(int year, int month)
+{
+    const QDate first(year, month ? month : 1, 1);
+    const QDate next = month ? first.addMonths(1) : first.addYears(1);
+    // setDateRange has an inclusive upper bound.
+    setDateRange(QDateTime(first), QDateTime(next).addMSecs(-1));
+}
+
 void TransactionFilterProxy::setDateRange(const QDateTime& from, const QDateTime& to)
 {
     if (from == this->dateFrom && to == this->dateTo)
