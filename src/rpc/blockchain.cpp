@@ -1348,16 +1348,30 @@ void validaterange(const UniValue& params, int& heightStart, int& heightEnd, int
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid block range. Must be strictly positive.");
     }
 
-    heightEnd = heightStart + range - 1;
+    const int64_t last = static_cast<int64_t>(heightStart) + range - 1;
+    if (last > nBestHeight) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid ending block (%d). Out of range.", last));
+    }
+    heightEnd = static_cast<int>(last);
 
     if (heightStart < minHeightStart && heightEnd >= minHeightStart) {
         heightStart = minHeightStart;
     }
-
-    if (heightEnd > nBestHeight) {
-        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid ending block (%d). Out of range.", heightEnd));
-    }
 }
+
+static UniValue BlockIndexStats(const CBlockIndex* pindex, int heightStart);
+
+static const std::string BLOCK_INDEX_STATS_RESULT =
+    "\nResult:\n"
+    "{\n"
+    "  \"Starting block\": n    (numeric) First counted block height\n"
+    "  \"Ending block\": n      (numeric) Last counted block height\n"
+    "  \"txcount\": n           (numeric) Transactions excluding coinbase and coinstake\n"
+    "  \"txcount_all\": n       (numeric) Transactions including coinbase and coinstake\n"
+    "  \"txbytes\": n           (numeric) Serialized bytes of transactions used for fee calculation\n"
+    "  \"ttlfee\": \"amount\"     (string) Total fees in PIV, excluding Zerocoin transactions\n"
+    "  \"feeperkb\": \"amount\"   (string) Average fee in PIV per 1,000 serialized bytes\n"
+    "}\n";
 
 UniValue getblockindexstats(const JSONRPCRequest& request) {
     if (request.fHelp || request.params.size() != 2)
@@ -1368,18 +1382,8 @@ UniValue getblockindexstats(const JSONRPCRequest& request) {
 
                 "\nArguments:\n"
                 "1. height             (numeric, required) block height where the search starts.\n"
-                "2. range              (numeric, required) number of blocks to include.\n"
-
-                "\nResult:\n"
-                "{\n"
-                "  \"first_block\": \"x\"            (integer) First counted block\n"
-                "  \"last_block\": \"x\"             (integer) Last counted block\n"
-                "  \"txcount\": xxxxx                (numeric) tx count (excluding coinbase/coinstake)\n"
-                "  \"txcount_all\": xxxxx            (numeric) tx count (including coinbase/coinstake)\n"
-                "  \"txbytes\": xxxxx                (numeric) Sum of the size of all txes over block range\n"
-                "  \"ttlfee\": xxxxx                 (numeric) Sum of the fee amount of all txes over block range\n"
-                "  \"feeperkb\": xxxxx               (numeric) Average fee per kb (excluding zc txes)\n"
-                "}\n"
+                "2. range              (numeric, required) number of blocks to include.\n" +
+                BLOCK_INDEX_STATS_RESULT +
 
                 "\nExamples:\n" +
                 HelpExampleCli("getblockindexstats", "1200000 1000") +
@@ -1387,19 +1391,22 @@ UniValue getblockindexstats(const JSONRPCRequest& request) {
 
     int heightStart, heightEnd;
     validaterange(request.params, heightStart, heightEnd);
-    // return object
+    const CBlockIndex* pindex = WITH_LOCK(cs_main, return chainActive[heightEnd]);
+    if (!pindex)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid block height");
+    return BlockIndexStats(pindex, heightStart);
+}
+
+static UniValue BlockIndexStats(const CBlockIndex* pindex, int heightStart)
+{
     UniValue ret(UniValue::VOBJ);
     ret.pushKV("Starting block", heightStart);
-    ret.pushKV("Ending block", heightEnd);
+    ret.pushKV("Ending block", pindex->nHeight);
 
     CAmount nFees = 0;
     int64_t nBytes = 0;
     int64_t nTxCount = 0;
     int64_t nTxCount_all = 0;
-
-    const CBlockIndex* pindex = WITH_LOCK(cs_main, return chainActive[heightEnd]);
-    if (!pindex)
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid block height");
 
     while (pindex && pindex->nHeight >= heightStart) {
         CBlock block;
@@ -1407,8 +1414,6 @@ UniValue getblockindexstats(const JSONRPCRequest& request) {
             throw JSONRPCError(RPC_DATABASE_ERROR, "failed to read block from disk");
         }
 
-        CAmount nValueIn = 0;
-        CAmount nValueOut = 0;
         const int ntx = block.vtx.size();
         const int firstTxIndex = block.IsProofOfStake() ? 2 : 1;
         nTxCount_all += ntx;
@@ -1426,6 +1431,7 @@ UniValue getblockindexstats(const JSONRPCRequest& request) {
             nBytes += GetSerializeSize(tx, CLIENT_VERSION);
 
             // Transparent inputs
+            CAmount nValueIn = tx.GetShieldedValueIn();
             for (unsigned int j = 0; j < tx.vin.size(); j++) {
                 COutPoint prevout = tx.vin[j].prevout;
                 CTransactionRef txPrev;
@@ -1434,14 +1440,7 @@ UniValue getblockindexstats(const JSONRPCRequest& request) {
                     throw JSONRPCError(RPC_DATABASE_ERROR, "failed to read tx from disk");
                 nValueIn += txPrev->vout[prevout.n].nValue;
             }
-            // Shield inputs
-            nValueIn += tx.GetShieldedValueIn();
-
-            // Transparent/Shield outputs
-            nValueOut += tx.GetValueOut();
-
-            // update fee
-            nFees += nValueIn - nValueOut;
+            nFees += nValueIn - tx.GetValueOut();
         }
         pindex = pindex->pprev;
     }
@@ -1467,37 +1466,17 @@ UniValue getfeeinfo(const JSONRPCRequest& request)
             "\nReturns details of transaction fees over the last n blocks.\n"
 
             "\nArguments:\n"
-            "1. blocks     (int, required) the number of blocks to get transaction data from\n"
-
-            "\nResult:\n"
-            "{\n"
-            "  \"txcount\": xxxxx                (numeric) Current tx count\n"
-            "  \"txbytes\": xxxxx                (numeric) Sum of all tx sizes\n"
-            "  \"ttlfee\": xxxxx                 (numeric) Sum of all fees\n"
-            "  \"feeperkb\": xxxxx               (numeric) Average fee per kb over the block range\n"
-            "  \"rec_highpriorityfee_perkb\": xxxxx    (numeric) Recommended fee per kb to use for a high priority tx\n"
-            "}\n"
+            "1. blocks     (int, required) number of blocks ending at the current tip (1 to the current height)\n" +
+            BLOCK_INDEX_STATS_RESULT +
 
             "\nExamples:\n" +
             HelpExampleCli("getfeeinfo", "5") + HelpExampleRpc("getfeeinfo", "5"));
 
-    int nBlocks = request.params[0].get_int();
-    int nBestHeight;
-    {
-        LOCK(cs_main);
-        nBestHeight = chainActive.Height();
-    }
-    int nStartHeight = nBestHeight - nBlocks;
-    if (nBlocks < 0 || nStartHeight <= 0)
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid start height");
-
-    JSONRPCRequest newRequest;
-    UniValue newParams(UniValue::VARR);
-    newParams.push_back(UniValue(nStartHeight));
-    newParams.push_back(UniValue(nBlocks));
-    newRequest.params = newParams;
-
-    return getblockindexstats(newRequest);
+    const int nBlocks = request.params[0].get_int();
+    const CBlockIndex* tip = WITH_LOCK(cs_main, return chainActive.Tip());
+    if (!tip || nBlocks < 1 || nBlocks > tip->nHeight)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Block count must be between 1 and the current height.");
+    return BlockIndexStats(tip, tip->nHeight - nBlocks + 1);
 }
 
 //! Search for a given set of pubkey scripts

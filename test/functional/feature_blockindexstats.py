@@ -5,10 +5,12 @@
 """ Test getblockindexstats RPC results"""
 
 import random
+from decimal import Decimal
 
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import (
     assert_equal,
+    assert_raises_rpc_error,
 )
 
 
@@ -140,6 +142,26 @@ class BlockIndexStatsTest(PivxTestFramework):
         assert_equal(count_bytes, alice_stats['txbytes'])
         assert_equal(count_fees, float(alice_stats['ttlfee']))
 
+        # Each fee must contribute once even when several payments share the tip.
+        _, size1 = self.send_t_t(miner, alice, 0.001)
+        _, size2 = self.send_t_t(miner, alice, 0.002)
+        miner.generate(1)
+        self.sync_all()
+        tip = alice.getblockcount()
+        stats = alice.getblockindexstats(tip, 1)
+        assert_equal(stats['txcount'], 2)
+        assert_equal(Decimal(stats['ttlfee']), Decimal('0.003'))
+        rate_per_k = 300000 * 1000 // (size1 + size2)
+        assert_equal(Decimal(stats['feeperkb']), Decimal(rate_per_k) / 100000000)
+        assert_equal(alice.getfeeinfo(1), stats)
+        assert_equal(alice.getfeeinfo(tip), alice.getblockindexstats(1, tip))
+        for invalid in (0, -1, tip + 1):
+            assert_raises_rpc_error(-8, "Block count", alice.getfeeinfo, invalid)
+        assert_raises_rpc_error(-8, "Invalid ending block", alice.getblockindexstats, tip, 2147483647)
+        for rpc in ("getfeeinfo", "getblockindexstats"):
+            help_text = alice.help(rpc)
+            for field in stats:
+                assert '"' + field + '"' in help_text
 
 
 if __name__ == '__main__':
