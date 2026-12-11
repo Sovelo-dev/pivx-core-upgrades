@@ -360,6 +360,7 @@ BOOST_FIXTURE_TEST_CASE(created_on_fork_tests, TestPoSChainSetup)
 
     {
         // Trigger a rescan so the wallet cleans up its internal state.
+        pwalletMain->BlockUntilSyncedToCurrentChain();
         WalletRescanReserver reserver(pwalletMain.get());
         BOOST_CHECK(reserver.reserve());
         pwalletMain->RescanFromTime(0, reserver, true /* update */);
@@ -420,6 +421,11 @@ BOOST_FIXTURE_TEST_CASE(created_on_fork_tests, TestPoSChainSetup)
     BOOST_CHECK(WITH_LOCK(cs_main, return chainActive.Tip()->GetBlockHash() ==  pblockI3->GetHash()));
 
     // And rescan the wallet on top of the new chain
+    pwalletMain->BlockUntilSyncedToCurrentChain();
+    const uint256 confirmedBlock = WITH_LOCK(pwalletMain->cs_wallet,
+            return pwalletMain->mapWallet.at(hTx.GetHash()).m_confirm.hashBlock);
+    BOOST_REQUIRE(confirmedBlock == pblockH3->GetHash());
+
     WalletRescanReserver reserver(pwalletMain.get());
     BOOST_CHECK(reserver.reserve());
     pwalletMain->RescanFromTime(0, reserver, true /* update */);
