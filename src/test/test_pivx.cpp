@@ -27,9 +27,19 @@
 #include "sporkdb.h"
 #include "streams.h"
 #include "txmempool.h"
+#include "util/system.h"
 #include "validation.h"
 
 #include <boost/test/unit_test.hpp>
+#include <stdexcept>
+
+struct NetworkingSetup {
+    NetworkingSetup()
+    {
+        if (!SetupNetworking()) throw std::runtime_error("Failed to initialize networking for Core tests");
+    }
+};
+BOOST_GLOBAL_FIXTURE(NetworkingSetup);
 
 std::unique_ptr<CConnman> g_connman;
 
