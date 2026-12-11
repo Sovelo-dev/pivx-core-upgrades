@@ -142,7 +142,7 @@ void CallFunctionInValidationInterfaceQueue(std::function<void ()> func) {
 
 void SyncWithValidationInterfaceQueue() {
     AssertLockNotHeld(cs_main);
-    // if queue is empty, do not wait for nothing.s
+    // Skip the barrier only when all previously submitted callbacks have finished.
     if (g_signals.CallbacksPending() == 0) return;
 
     // Block until the validation queue drains

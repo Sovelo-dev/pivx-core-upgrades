@@ -122,6 +122,7 @@ public:
     // Must be called after the CScheduler has no remaining processing threads!
     void EmptyQueue();
 
+    //! Count unfinished callbacks, including the one removed from the queue for execution.
     size_t CallbacksPending();
 };
 

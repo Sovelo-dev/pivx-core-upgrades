@@ -102,6 +102,19 @@ BOOST_AUTO_TEST_CASE(manythreads)
     BOOST_CHECK_EQUAL(counterSum, 200);
 }
 
+BOOST_AUTO_TEST_CASE(singlethreadedscheduler_pending_includes_running)
+{
+    CScheduler scheduler;
+    SingleThreadedSchedulerClient queue(&scheduler);
+    size_t pending_during_callback{0};
+    queue.AddToProcessQueue([&] { pending_during_callback = queue.CallbacksPending(); });
+
+    BOOST_CHECK_EQUAL(queue.CallbacksPending(), 1U);
+    queue.EmptyQueue();
+    BOOST_CHECK_EQUAL(pending_during_callback, 1U);
+    BOOST_CHECK_EQUAL(queue.CallbacksPending(), 0U);
+}
+
 BOOST_AUTO_TEST_CASE(singlethreadedscheduler_ordered)
 {
     CScheduler scheduler;
