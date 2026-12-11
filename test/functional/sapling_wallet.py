@@ -132,13 +132,15 @@ class WalletSaplingTest(PivxTestFramework):
         # Now disconnect the block, activate SPORK_20, and try to reconnect it
         self.disconnect_nodes(0, 1)
         tip_hash = self.nodes[0].getbestblockhash()
+        parent_hash = self.nodes[0].getblock(tip_hash)["previousblockhash"]
+        # Check the first balance read in both directions, without flushing wallet callbacks.
         self.nodes[0].invalidateblock(tip_hash)
-        assert tip_hash != self.nodes[0].getbestblockhash()
+        assert_equal(self.nodes[0].getbestblockhash(), parent_hash)
         assert_equal(self.nodes[0].getshieldbalance(saplingAddr0), Decimal('20'))
         self.log.info("Now trying to connect block with shield tx, when SPORK_20 is active")
         self.activate_spork(0, SPORK_20)
         self.nodes[0].reconsiderblock(tip_hash)
-        assert tip_hash != self.nodes[0].getbestblockhash()         # Block NOT connected
+        assert_equal(self.nodes[0].getbestblockhash(), parent_hash)
         assert_equal(self.nodes[0].getshieldbalance(saplingAddr0), Decimal('20'))
         self.log.info("Good. Not possible.")
 
@@ -146,7 +148,6 @@ class WalletSaplingTest(PivxTestFramework):
         sleep(1)
         self.deactivate_spork(0, SPORK_20)
         self.nodes[0].reconsiderblock(tip_hash)
-        self.nodes[0].syncwithvalidationinterfacequeue()
         assert_equal(tip_hash, self.nodes[0].getbestblockhash())    # Block connected
         assert_equal(self.nodes[0].getshieldbalance(saplingAddr0), Decimal('30'))
         self.log.info("Reconnected after deactivation of SPORK_20. Balance restored.")

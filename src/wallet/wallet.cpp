@@ -1369,7 +1369,8 @@ void CWallet::BlockDisconnected(const std::shared_ptr<const CBlock>& pblock, con
     // future with a stickier abandoned state or even removing abandontransaction call.
     m_last_block_processed_height = nBlockHeight - 1;
     m_last_block_processed_time = blockTime;
-    m_last_block_processed = blockHash;
+    // Reconnecting this block must wait for its BlockConnected notification.
+    m_last_block_processed = pblock->hashPrevBlock;
     for (const CTransactionRef& ptx : pblock->vtx) {
         CWalletTx::Confirmation confirm(CWalletTx::Status::UNCONFIRMED, /* block_height */ 0, {}, /* nIndex */ 0);
         SyncTransaction(ptx, confirm);

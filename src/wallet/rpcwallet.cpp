@@ -1479,6 +1479,8 @@ UniValue getshieldbalance(const JSONRPCRequest& request)
                 + HelpExampleRpc("getshieldbalance", "\"*\" \"5\"")
         );
 
+    // Note confirmations depend on the wallet processing the latest block notifications.
+    pwallet->BlockUntilSyncedToCurrentChain();
     LOCK2(cs_main, pwallet->cs_wallet);
 
     Optional<libzcash::SaplingPaymentAddress> address;
