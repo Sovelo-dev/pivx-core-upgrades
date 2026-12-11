@@ -8,6 +8,7 @@
 #include "test/test_pivx.h"
 
 #include "blockassembler.h"
+#include "budget/budgetmanager.h"
 #include "consensus/merkle.h"
 #include "bls/bls_wrapper.h"
 #include "guiinterface.h"
@@ -15,6 +16,8 @@
 #include "evo/evodb.h"
 #include "evo/evonotificationinterface.h"
 #include "llmq/quorums_init.h"
+#include "masternode-payments.h"
+#include "masternodeman.h"
 #include "miner.h"
 #include "net_processing.h"
 #include "rpc/server.h"
@@ -149,6 +152,10 @@ TestingSetup::~TestingSetup()
         GetMainSignals().UnregisterBackgroundSignalScheduler();
         g_connman.reset();
         peerLogic.reset();
+        // Drop the payees and budget votes belonging to this test chain.
+        g_budgetman.Clear();
+        masternodePayments.Clear();
+        mnodeman.Clear();
         UnloadBlockIndex();
         delete pEvoNotificationInterface;
         pcoinsTip.reset();
