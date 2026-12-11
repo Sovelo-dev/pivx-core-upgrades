@@ -129,6 +129,12 @@ class GovernanceReorgTest(PivxTestFramework):
         budFin = minerB.mnfinalbudget("show")
         budget = budFin[next(iter(budFin))]
         assert_equal(budget["VoteCount"], 2)
+        assert_equal(budget["Status"], "OK")
+        votes = minerB.mnfinalbudget("getvotes", budgetFinHash)
+        assert_equal(len(votes), budget["VoteCount"])
+        for vote in votes.values():
+            assert_equal(set(vote), {"nHash", "nTime", "fValid"})
+            assert_equal(vote["fValid"], True)
 
         # Stake up until the block before the superblock.
         skip_blocks = next_superblock - minerA.getblockcount() - 1
