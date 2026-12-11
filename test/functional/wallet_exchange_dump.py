@@ -43,6 +43,7 @@ class ExchangeDumpTest(PivxTestFramework):
         empty = source.getnewexchangeaddress("")
         known = source.getnewexchangeaddress("new exchange entry")
         known_plain = ordinary_address(known)
+        source.importprivkey(source.dumpprivkey(known_plain), "source ordinary label", False)
         restored.importprivkey(source.dumpprivkey(known_plain), "local ordinary label", False)
 
         source.generate(110)

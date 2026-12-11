@@ -411,7 +411,8 @@ UniValue importwallet(const JSONRPCRequest& request)
             CKeyID keyid = pubkey.GetID();
             std::string strLabel;
             Optional<std::string> exchangeLabel;
-            bool fLabel = true;
+            const bool alreadyOwned = pwallet->HaveKey(keyid);
+            bool fLabel = !alreadyOwned;
             for (unsigned int nStr = 2; nStr < vstr.size(); nStr++) {
                 const std::string& type = vstr[nStr];
                 if (boost::algorithm::starts_with(type, "#"))
@@ -420,7 +421,7 @@ UniValue importwallet(const JSONRPCRequest& request)
                     fLabel = false;
                 else if (type == "reserve=1")
                     fLabel = false;
-                else if (type == "hdseed")
+                else if (type == "hdseed" || type == "hdseed=1")
                     fLabel = false;
                 if (boost::algorithm::starts_with(type, "label=")) {
                     strLabel = DecodeDumpString(type.substr(6));
@@ -429,7 +430,7 @@ UniValue importwallet(const JSONRPCRequest& request)
                     exchangeLabel = DecodeDumpString(type.substr(sizeof("exchange_label=") - 1));
                 }
             }
-            if (!pwallet->HaveKey(keyid)) {
+            if (!alreadyOwned) {
                 LogPrintf("Importing %s...\n", EncodeDestination(keyid));
                 if (!pwallet->AddKeyPubKey(key, pubkey)) {
                     fGood = false;
@@ -437,12 +438,14 @@ UniValue importwallet(const JSONRPCRequest& request)
                 }
                 int64_t nTime = DecodeDumpTime(vstr[1]);
                 pwallet->mapKeyMetadata[keyid].nCreateTime = nTime;
-                if (fLabel && !pwallet->SetAddressBook(keyid, strLabel, AddressBook::AddressBookPurpose::RECEIVE))
-                    fGood = false;
                 nTimeBegin = std::min(nTimeBegin, nTime);
             }
-            // A previous import may already own this key. Fill in a missing
-            // exchange entry while preserving labels assigned by this wallet.
+            // A previous dump may have contained this key as a reserve. Recover
+            // newly issued destinations without overwriting existing labels.
+            if (fLabel && (!alreadyOwned || !pwallet->HasAddressBook(keyid)) &&
+                !pwallet->SetAddressBook(keyid, strLabel, AddressBook::AddressBookPurpose::RECEIVE)) {
+                fGood = false;
+            }
             const CTxDestination exchange{CExchangeKeyID(keyid)};
             if (exchangeLabel && !pwallet->HasAddressBook(exchange) &&
                 !pwallet->SetAddressBook(exchange, *exchangeLabel, AddressBook::AddressBookPurpose::EXCHANGE_ADDRESS)) {
