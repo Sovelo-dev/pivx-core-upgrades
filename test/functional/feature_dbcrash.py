@@ -112,6 +112,10 @@ class ChainstateWriteCrashTest(PivxTestFramework):
             return False
         except OSError as e:
             self.log.debug("node %d submitblock raised OSError exception: errno=%s", node_index, e.errno)
+            # On macOS, setting TCP_NODELAY on the RPC retry can race the
+            # simulated exit. Only accept EINVAL after a remote disconnect.
+            if e.errno == errno.EINVAL and isinstance(e.__context__, http.client.RemoteDisconnected):
+                return False
             if e.errno in [errno.EPIPE, errno.ECONNREFUSED, errno.ECONNRESET, errno.EPROTOTYPE]:
                 # The node has likely crashed
                 return False
@@ -141,9 +145,10 @@ class ChainstateWriteCrashTest(PivxTestFramework):
                 # Get the block from node3, and submit to node_i
                 self.log.debug("submitting block %s", block_hash)
                 if not self.submit_block_catch_error(i, block):
-                    # TODO: more carefully check that the crash is due to -dbcrashratio
-                    # (change the exit code perhaps, and check that here?)
+                    # The simulated database crash calls _Exit(0). A socket
+                    # failure alone or an abnormal exit must fail this test.
                     self.wait_for_node_exit(i, timeout=30)
+                    assert_equal(self.nodes[i].process.returncode, 0)
                     self.log.debug("Restarting node %d after block hash %s", i, block_hash)
                     nodei_utxo_hash = self.restart_node(i, block_hash)
                     assert nodei_utxo_hash is not None
