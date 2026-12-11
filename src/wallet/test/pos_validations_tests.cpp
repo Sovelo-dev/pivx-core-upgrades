@@ -91,6 +91,7 @@ BOOST_FIXTURE_TEST_CASE(coinstake_tests, TestPoSChainSetup)
 
 CTransaction CreateAndCommitTx(CWallet* pwalletMain, const CTxDestination& dest, CAmount destValue, CCoinControl* coinControl = nullptr)
 {
+    pwalletMain->BlockUntilSyncedToCurrentChain();
     CTransactionRef txNew;
     CReserveKey reservekey(pwalletMain);
     CAmount nFeeRet = 0;
@@ -142,6 +143,7 @@ std::shared_ptr<CBlock> CreateBlockInternal(CWallet* pwalletMain, const std::vec
                                             CBlockIndex* customPrevBlock = nullptr,
                                             std::initializer_list<std::shared_ptr<CBlock>> forkchain = {})
 {
+    pwalletMain->BlockUntilSyncedToCurrentChain();
     std::vector<CStakeableOutput> availableCoins;
     BOOST_CHECK(pwalletMain->StakeableCoins(&availableCoins));
 
@@ -182,6 +184,7 @@ std::shared_ptr<CBlock> CreateBlockInternal(CWallet* pwalletMain, const std::vec
 
 static COutput GetUnspentCoin(CWallet* pwallet, std::initializer_list<std::shared_ptr<CBlock>> forkchain = {})
 {
+    pwallet->BlockUntilSyncedToCurrentChain();
     std::vector<COutput> availableCoins;
     CWallet::AvailableCoinsFilter coinsFilter;
     coinsFilter.minDepth = 120;
@@ -434,10 +437,11 @@ BOOST_FIXTURE_TEST_CASE(created_on_fork_tests, TestPoSChainSetup)
     // ### 7) Now try to use the same coinstake on different chains --> should pass. ###
     // #################################################################################
 
-    // Take I3 coinstake and use it for block I, changing its hash adding a new tx
+    // Preserve the coinstake while giving the sibling block a distinct coinbase.
     std::shared_ptr<CBlock> pblockI = std::make_shared<CBlock>(*pblockI3);
-    auto iTx = CreateAndCommitTx(pwalletMain.get(), *dest, 1 * COIN);
-    pblockI->vtx.emplace_back(MakeTransactionRef(iTx));
+    CMutableTransaction coinbase(*pblockI->vtx[0]);
+    coinbase.vin[0].scriptSig << OP_0;
+    pblockI->vtx[0] = MakeTransactionRef(coinbase);
     pblockI->hashMerkleRoot = BlockMerkleRoot(*pblockI);
     assert(SignBlock(*pblockI, *pwalletMain));
     BOOST_CHECK(pblockI3->GetHash() != pblockI->GetHash());
