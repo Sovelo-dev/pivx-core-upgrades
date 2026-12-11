@@ -124,6 +124,7 @@ BASE_SCRIPTS= [
     'mempool_packages.py',                      # ~ 63 sec
     'sapling_wallet_encryption.py',
     'feature_exchangeaddr.py',
+    'wallet_exchange_dump.py',
 
     # vv Tests less than 60s vv
     'rpc_users.py',

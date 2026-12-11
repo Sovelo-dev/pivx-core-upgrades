@@ -409,12 +409,8 @@ UniValue importwallet(const JSONRPCRequest& request)
             CPubKey pubkey = key.GetPubKey();
             assert(key.VerifyPubKey(pubkey));
             CKeyID keyid = pubkey.GetID();
-            if (pwallet->HaveKey(keyid)) {
-                LogPrintf("Skipping import of %s (key already present)\n", EncodeDestination(keyid));
-                continue;
-            }
-            int64_t nTime = DecodeDumpTime(vstr[1]);
             std::string strLabel;
+            Optional<std::string> exchangeLabel;
             bool fLabel = true;
             for (unsigned int nStr = 2; nStr < vstr.size(); nStr++) {
                 const std::string& type = vstr[nStr];
@@ -427,19 +423,31 @@ UniValue importwallet(const JSONRPCRequest& request)
                 else if (type == "hdseed")
                     fLabel = false;
                 if (boost::algorithm::starts_with(type, "label=")) {
-                    strLabel = DecodeDumpString(vstr[nStr].substr(6));
+                    strLabel = DecodeDumpString(type.substr(6));
                     fLabel = true;
+                } else if (boost::algorithm::starts_with(type, "exchange_label=")) {
+                    exchangeLabel = DecodeDumpString(type.substr(sizeof("exchange_label=") - 1));
                 }
             }
-            LogPrintf("Importing %s...\n", EncodeDestination(keyid));
-            if (!pwallet->AddKeyPubKey(key, pubkey)) {
-                fGood = false;
-                continue;
+            if (!pwallet->HaveKey(keyid)) {
+                LogPrintf("Importing %s...\n", EncodeDestination(keyid));
+                if (!pwallet->AddKeyPubKey(key, pubkey)) {
+                    fGood = false;
+                    continue;
+                }
+                int64_t nTime = DecodeDumpTime(vstr[1]);
+                pwallet->mapKeyMetadata[keyid].nCreateTime = nTime;
+                if (fLabel && !pwallet->SetAddressBook(keyid, strLabel, AddressBook::AddressBookPurpose::RECEIVE))
+                    fGood = false;
+                nTimeBegin = std::min(nTimeBegin, nTime);
             }
-            pwallet->mapKeyMetadata[keyid].nCreateTime = nTime;
-            if (fLabel) // TODO: This is not entirely true.. needs to be reviewed properly.
-                pwallet->SetAddressBook(keyid, strLabel, AddressBook::AddressBookPurpose::RECEIVE);
-            nTimeBegin = std::min(nTimeBegin, nTime);
+            // A previous import may already own this key. Fill in a missing
+            // exchange entry while preserving labels assigned by this wallet.
+            const CTxDestination exchange{CExchangeKeyID(keyid)};
+            if (exchangeLabel && !pwallet->HasAddressBook(exchange) &&
+                !pwallet->SetAddressBook(exchange, *exchangeLabel, AddressBook::AddressBookPurpose::EXCHANGE_ADDRESS)) {
+                fGood = false;
+            }
         }
         file.close();
         pwallet->ShowProgress("", 100); // hide progress dialog in GUI
@@ -449,7 +457,7 @@ UniValue importwallet(const JSONRPCRequest& request)
     pwallet->MarkDirty();
 
     if (!fGood)
-        throw JSONRPCError(RPC_WALLET_ERROR, "Error adding some keys to wallet");
+        throw JSONRPCError(RPC_WALLET_ERROR, "Error importing wallet keys or address book entries");
 
     return NullUniValue;
 }
@@ -603,14 +611,18 @@ UniValue dumpwallet(const JSONRPCRequest& request)
                                                           CChainParams::PUBKEY_ADDRESS));
 
             file << strprintf("%s %s ", KeyIO::EncodeSecret(key), strTime);
-            if (pwallet->HasAddressBook(keyid)) {
-                file << strprintf("label=%s", EncodeDumpString(pwallet->GetNameForAddressBookEntry(keyid)));
+            if (const auto entry = pwallet->GetAddressBookEntry(keyid)) {
+                file << strprintf("label=%s", EncodeDumpString(entry->name));
             } else if (keyid == seed_id) {
                 file << "hdseed=1";
             } else if (mapKeyPool.count(keyid)) {
                 file << "reserve=1";
             } else {
                 file << "change=1";
+            }
+            // Old importers ignore this extra field and still read the ordinary key marker.
+            if (const auto entry = pwallet->GetAddressBookEntry(CTxDestination{CExchangeKeyID(keyid)})) {
+                file << " exchange_label=" << EncodeDumpString(entry->name);
             }
             file << strprintf(" # addr=%s%s\n", strAddr, (metadata.HasKeyOrigin() ? " hdkeypath="+metadata.key_origin.pathToString() : ""));
         }
