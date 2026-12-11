@@ -10,6 +10,21 @@ import subprocess
 import sys
 
 
+def homebrew_prefix():
+    try:
+        prefix = subprocess.check_output(['brew', '--prefix'], encoding='utf8').strip()
+    except (OSError, subprocess.CalledProcessError):
+        return '/usr/local'
+    return prefix or '/usr/local'
+
+
+def use_gnu_coreutils(prefix):
+    # Gitian needs the GNU sha256sum that accepts a checksum list on stdin.
+    gnubin = os.path.join(prefix, 'opt', 'coreutils', 'libexec', 'gnubin')
+    os.environ['PATH'] = gnubin + os.pathsep + os.environ['PATH']
+    return gnubin
+
+
 def setup_linux():
     global args, workdir
     if os.path.isfile('/usr/bin/apt-get'):
@@ -84,21 +99,21 @@ def setup_linux():
 
 def setup_darwin():
     global args, workdir
-    programs = []
-    if not os.path.isfile('/usr/local/bin/wget'):
-        programs += ['wget']
-    if not os.path.isfile('/usr/local/bin/git'):
-        programs += ['git']
-    if not os.path.isfile('/usr/local/bin/gsha256sum'):
-        programs += ['coreutils']
-    if args.docker:
-        print('Experimental setup for macOS host')
-        if len(programs) > 0:
-            subprocess.check_call(['brew', 'install'] + programs)
-            os.environ['PATH'] = '/usr/local/opt/coreutils/libexec/gnubin' + os.pathsep + os.environ['PATH']
-    elif args.kvm or not args.docker:
+    if not args.docker:
         print('KVM and LXC are not supported under macOS at this time.')
         sys.exit(0)
+
+    print('Experimental setup for macOS host')
+    prefix = homebrew_prefix()
+    gnubin = use_gnu_coreutils(prefix)
+    programs = []
+    for program in ('wget', 'git'):
+        if not os.path.isfile(os.path.join(prefix, 'bin', program)):
+            programs.append(program)
+    if not os.path.isfile(os.path.join(gnubin, 'sha256sum')):
+        programs.append('coreutils')
+    if programs:
+        subprocess.check_call(['brew', 'install'] + programs)
     setup_repos()
 
 
@@ -327,7 +342,7 @@ def main():
         sys.exit(0)
 
     if args.host_os == 'darwin':
-        os.environ['PATH'] = '/usr/local/opt/coreutils/libexec/gnubin' + os.pathsep + os.environ['PATH']
+        use_gnu_coreutils(homebrew_prefix())
 
     args.linux = 'l' in args.os
     args.windows = 'w' in args.os
