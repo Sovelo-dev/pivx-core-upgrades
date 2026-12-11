@@ -1603,11 +1603,15 @@ bool CheckCollateral(const uint256& nTxCollateralHash, const uint256& nExpectedH
         return false;
     }
 
-    if (txCollateral->vout.size() < 1) return false;
+    if (txCollateral->vout.empty()) return false;
     if (txCollateral->nLockTime != 0) return false;
+    if (nBlockHash.IsNull()) {
+        strError = strprintf("Collateral transaction %s is unconfirmed", nTxCollateralHash.ToString());
+        return false;
+    }
 
-    CScript findScript;
-    findScript << OP_RETURN << ToByteVector(nExpectedHash);
+    CScript findScript = CScript() << OP_RETURN << ToByteVector(nExpectedHash);
+    const CAmount minimumFee = fBudgetFinalization ? BUDGET_FEE_TX : PROPOSAL_FEE_TX;
 
     bool foundOpReturn = false;
     for (const CTxOut &o : txCollateral->vout) {
@@ -1615,28 +1619,10 @@ bool CheckCollateral(const uint256& nTxCollateralHash, const uint256& nExpectedH
             strError = strprintf("Invalid Script %s", txCollateral->ToString());
             return false;
         }
-        if (fBudgetFinalization) {
-            // Collateral for budget finalization
-            // Note: there are still old valid budgets out there, but the check for the new 5 PIV finalization collateral
-            //       will also cover the old 50 PIV finalization collateral.
-            LogPrint(BCLog::MNBUDGET, "Final Budget: o.scriptPubKey(%s) == findScript(%s) ?\n", HexStr(o.scriptPubKey), HexStr(findScript));
-            if (o.scriptPubKey == findScript) {
-                LogPrint(BCLog::MNBUDGET, "Final Budget: o.nValue(%ld) >= BUDGET_FEE_TX(%ld) ?\n", o.nValue, BUDGET_FEE_TX);
-                if(o.nValue >= BUDGET_FEE_TX) {
-                    foundOpReturn = true;
-                    break;
-                }
-            }
-        } else {
-            // Collateral for normal budget proposal
-            LogPrint(BCLog::MNBUDGET, "Normal Budget: o.scriptPubKey(%s) == findScript(%s) ?\n", HexStr(o.scriptPubKey), HexStr(findScript));
-            if (o.scriptPubKey == findScript) {
-                LogPrint(BCLog::MNBUDGET, "Normal Budget: o.nValue(%ld) >= PROPOSAL_FEE_TX(%ld) ?\n", o.nValue, PROPOSAL_FEE_TX);
-                if(o.nValue >= PROPOSAL_FEE_TX) {
-                    foundOpReturn = true;
-                    break;
-                }
-            }
+        // Older finalized budgets paid 50 PIV, above the current 5 PIV minimum.
+        if (o.scriptPubKey == findScript && o.nValue >= minimumFee) {
+            foundOpReturn = true;
+            break;
         }
     }
 
@@ -1647,10 +1633,6 @@ bool CheckCollateral(const uint256& nTxCollateralHash, const uint256& nExpectedH
 
     // Retrieve block height (checking that it's in the active chain) and time
     // both get set in CBudgetProposal/CFinalizedBudget by the caller (AddProposal/AddFinalizedBudget)
-    if (nBlockHash.IsNull()) {
-        strError = strprintf("Collateral transaction %s is unconfirmed", nTxCollateralHash.ToString());
-        return false;
-    }
     nTime = 0;
     int nProposalHeight = 0;
     {

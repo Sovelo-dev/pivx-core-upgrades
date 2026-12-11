@@ -4,6 +4,8 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test RPC commands for budget proposal creation, submission, and verification."""
 
+from test_framework.messages import COIN, CTransaction, CTxOut
+from test_framework.script import CScript
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 import time
@@ -11,6 +13,14 @@ import time
 class BudgetProposalTest(PivxTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
+
+    def burn(self, script_hex, amount):
+        """Send a transaction that burns amount (in satoshis) to the given OP_RETURN script"""
+        tx = CTransaction()
+        tx.vout.append(CTxOut(amount, CScript(bytes.fromhex(script_hex))))
+        funded = self.nodes[0].fundrawtransaction(tx.serialize().hex())["hex"]
+        signed = self.nodes[0].signrawtransaction(funded)["hex"]
+        return self.nodes[0].sendrawtransaction(signed)
 
     def run_test(self):
         budgetcycleblocks = 144
@@ -98,6 +108,21 @@ class BudgetProposalTest(PivxTestFramework):
         assert_equal(budgetinfo["PaymentAddress"], address)
         assert_equal(budgetinfo["MonthlyPayment"], cycleamount)
         assert_equal(budgetinfo["TotalPayment"], cycleamount * numcycles)
+
+        self.log.info("Test collaterals that burn less, or more, than the 50 PIV fee")
+        # A regular fee transaction gives the OP_RETURN script of the proposal
+        name = 'testburnamount'
+        feehashret = self.nodes[0].preparebudget(name, scheme + url, numcycles, nextsuperblock, address, cycleamount)
+        feetx = self.nodes[0].decoderawtransaction(self.nodes[0].gettransaction(feehashret)['hex'])
+        script = [o['scriptPubKey']['hex'] for o in feetx['vout'] if o['scriptPubKey']['type'] == 'nulldata'][0]
+        underpaid = self.burn(script, 50 * COIN - 1)
+        overpaid = self.burn(script, 60 * COIN)
+        self.nodes[0].generate(7)
+        assert_raises_rpc_error(-1, "Couldn't find opReturn", self.nodes[0].submitbudget,
+                                name, scheme + url, numcycles, nextsuperblock, address, cycleamount, underpaid)
+        submitret = self.nodes[0].submitbudget(name, scheme + url, numcycles, nextsuperblock, address, cycleamount, overpaid)
+        assert_equal(submitret, bytes.fromhex(script[4:])[::-1].hex())
+        assert_equal(self.nodes[0].getbudgetinfo(name)[0]["FeeHash"], overpaid)
 
 
 if __name__ == '__main__':
