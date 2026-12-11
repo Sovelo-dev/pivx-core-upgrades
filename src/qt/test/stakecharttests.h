@@ -10,6 +10,7 @@ class StakeChartTests : public QObject
 private Q_SLOTS:
     void calendarBoundaries();
     void fractionalRewards();
+    void coinbaseRewards();
 };
 
 #endif
