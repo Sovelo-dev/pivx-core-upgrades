@@ -24,6 +24,7 @@
 #include "rpc/register.h"
 #include "pow.h"
 #include "script/sigcache.h"
+#include "spork.h"
 #include "sporkdb.h"
 #include "streams.h"
 #include "txmempool.h"
@@ -166,6 +167,9 @@ TestingSetup::~TestingSetup()
         g_budgetman.Clear();
         masternodePayments.Clear();
         mnodeman.Clear();
+        // Payment enforcement switches and their messages belong to this chain too.
+        sporkManager.Clear();
+        mapSporks.clear();
         UnloadBlockIndex();
         delete pEvoNotificationInterface;
         pcoinsTip.reset();
