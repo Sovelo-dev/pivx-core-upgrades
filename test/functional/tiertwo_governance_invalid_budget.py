@@ -3,14 +3,41 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
+from test_framework.address import wif_to_privkey
+from test_framework.key import (
+    ECKey,
+    SECP256K1,
+    SECP256K1_G,
+    SECP256K1_ORDER,
+    SECP256K1_ORDER_HALF,
+    modinv,
+)
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import (
     assert_equal,
     p2p_port,
 )
 
+import base64
 import os
+import random
 import time
+
+
+def sign_compact(key, msg_hash):
+    """Recoverable signature of a 32-byte hash, in the 65-byte format of CKey::SignCompact"""
+    z = int.from_bytes(msg_hash, 'big')
+    k = random.randrange(1, SECP256K1_ORDER)
+    R = SECP256K1.affine(SECP256K1.mul([(SECP256K1_G, k)]))
+    r = R[0] % SECP256K1_ORDER
+    s = (modinv(k, SECP256K1_ORDER) * (z + key.secret * r)) % SECP256K1_ORDER
+    recid = (R[1] & 1) | (2 if R[0] >= SECP256K1_ORDER else 0)
+    if s > SECP256K1_ORDER_HALF:
+        s = SECP256K1_ORDER - s
+        recid ^= 1
+    header = 27 + recid + (4 if key.is_compressed else 0)
+    return bytes([header]) + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+
 
 class GovernanceInvalidBudgetTest(PivxTestFramework):
 
@@ -56,6 +83,7 @@ class GovernanceInvalidBudgetTest(PivxTestFramework):
         self.log.info("Vote for the proposal and check projection...")
         self.minerA.mnbudgetvote("alias", proposalHash, "yes", self.masternodeOneAlias)
         self.minerA.mnbudgetvote("alias", proposalHash, "yes", self.masternodeTwoAlias)
+        self.check_duplicate_vote("test1", proposalHash)
         time.sleep(1)
         self.stake_and_ping(self.minerAPos, 1, [self.mn1, self.mn2])
         projection = self.mn1.getbudgetprojection()[0]
@@ -83,6 +111,26 @@ class GovernanceInvalidBudgetTest(PivxTestFramework):
         assert res["result"] == "error"  # not accepted
 
         self.log.info("Good, invalid budget not accepted.")
+
+    def check_duplicate_vote(self, proposalName, proposalHash):
+        # The mocktime has not moved since the vote, so voting again makes the same vote (same hash)
+        self.log.info("Vote again with the same masternode: rejected as a duplicate...")
+        mnId = "%s-%d" % (self.mnOneCollateral.hash, self.mnOneCollateral.n)
+        vote = [v for v in self.minerA.getbudgetvotes(proposalName) if v["mnId"] == mnId][0]
+        dup_error = "duplicate-mvote, vote %s already received" % vote["nHash"]
+        res = self.minerA.mnbudgetvote("alias", proposalHash, "yes", self.masternodeOneAlias)
+        assert_equal(res["overall"], "Voted successfully 0 time(s) and failed 1 time(s).")
+        assert_equal(res["detail"][0]["error"], dup_error)
+
+        # Send the same vote, signed outside the node, through mnbudgetrawvote
+        self.log.info("Relay the same vote with mnbudgetrawvote: rejected as a duplicate...")
+        privkey, compressed = wif_to_privkey(self.mnOnePrivkey)
+        key = ECKey()
+        key.set(bytes.fromhex(privkey), compressed)
+        sig = sign_compact(key, bytes.fromhex(vote["nHash"])[::-1])
+        res = self.minerA.mnbudgetrawvote(self.mnOneCollateral.hash, self.mnOneCollateral.n, proposalHash,
+                                          "yes", vote["nTime"], base64.b64encode(sig).decode())
+        assert_equal(res, "Error voting : duplicate-mvote. vote %s already received" % vote["nHash"])
 
     def send_3_pings(self, mn_list):
         self.advance_mocktime(30)
