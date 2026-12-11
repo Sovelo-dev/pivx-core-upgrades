@@ -82,7 +82,7 @@ public:
 
 private:
     WalletModel* walletModel;
-    CCoinControl* coinControl;
+    CCoinControl* coinControl{nullptr};
     // alias mn node ---> pair <ip, master node>
     QMap<QString, std::pair<QString, CMasternode*>> nodes;
     QMap<std::string, bool> collateralTxAccepted;
