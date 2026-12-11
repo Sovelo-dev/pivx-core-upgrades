@@ -5,6 +5,7 @@
 
 #include "rpc/server.h"
 #include "rpc/client.h"
+#include "rpc/protocol.h"
 
 #include "netbase.h"
 #include "util/system.h"
@@ -52,6 +53,39 @@ UniValue CallRPC(std::string args)
 
 
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
+
+BOOST_AUTO_TEST_CASE(rpc_cookie_publication)
+{
+    const fs::path path = GetAuthCookieFile();
+    fs::path tmp = path;
+    tmp += ".tmp";
+    std::string first, second, stored;
+    BOOST_REQUIRE(GenerateAuthCookie(&first));
+    BOOST_REQUIRE(GetAuthCookie(&stored));
+    BOOST_CHECK(stored == first);
+
+    // A failed attempt to stage a replacement preserves the published cookie.
+    BOOST_REQUIRE(fs::create_directory(tmp));
+    BOOST_CHECK(!GenerateAuthCookie(nullptr));
+    BOOST_REQUIRE(GetAuthCookie(&stored));
+    BOOST_CHECK(stored == first);
+    BOOST_REQUIRE(fs::remove(tmp));
+
+    BOOST_REQUIRE(GenerateAuthCookie(&second));
+    BOOST_REQUIRE(GetAuthCookie(&stored));
+    BOOST_CHECK(stored == second);
+    BOOST_CHECK(first != second);
+    BOOST_CHECK(!fs::exists(tmp));
+    DeleteAuthCookie();
+    BOOST_CHECK(!fs::exists(path));
+
+    // A failed rename also cleans up the temporary file.
+    BOOST_REQUIRE(fs::create_directory(path));
+    BOOST_CHECK(!GenerateAuthCookie(nullptr));
+    BOOST_CHECK(!fs::exists(tmp));
+    BOOST_CHECK(fs::is_directory(path));
+    BOOST_REQUIRE(fs::remove(path));
+}
 
 BOOST_AUTO_TEST_CASE(rpc_rawparams)
 {

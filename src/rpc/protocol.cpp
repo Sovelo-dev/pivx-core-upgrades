@@ -13,6 +13,8 @@
 #include "utilstrencodings.h"
 #include "utiltime.h"
 
+#include <cstdio>
+
 /**
  * JSON-RPC protocol.  PIVX speaks version 1.0 for maximum compatibility,
  * but uses JSON-RPC 1.1/2.0 standards for parts of the 1.0 standard that were
@@ -81,16 +83,24 @@ bool GenerateAuthCookie(std::string *cookie_out)
     /** the umask determines what permissions are used to create this file -
      * these are set to 077 in init.cpp unless overridden with -sysperms.
      */
-    fsbridge::ofstream file;
-    fs::path filepath_tmp = GetAuthCookieFile();
-    file.open(filepath_tmp);
-    if (!file.is_open()) {
-        LogPrintf("Unable to open cookie authentication file %s for writing\n", filepath_tmp.string());
+    const fs::path filepath = GetAuthCookieFile();
+    fs::path tmp = filepath;
+    tmp += ".tmp";
+    FILE* file = fsbridge::fopen(tmp, "wb");
+    if (!file) {
+        LogPrintf("Unable to open temporary RPC authentication cookie %s for writing\n", tmp.string());
         return false;
     }
-    file << cookie;
-    file.close();
-    LogPrintf("Generated RPC authentication cookie %s\n", filepath_tmp.string());
+    const bool written = std::fwrite(cookie.data(), 1, cookie.size(), file) == cookie.size();
+    const bool closed = std::fclose(file) == 0;
+    if (!written || !closed || !RenameOver(tmp, filepath)) {
+        LogPrintf("Unable to publish RPC authentication cookie %s\n", filepath.string());
+        boost::system::error_code ec;
+        fs::remove(tmp, ec);
+        if (ec) LogPrintf("Unable to remove temporary RPC authentication cookie %s: %s\n", tmp.string(), ec.message());
+        return false;
+    }
+    LogPrintf("Generated RPC authentication cookie %s\n", filepath.string());
 
     if (cookie_out)
         *cookie_out = cookie;
