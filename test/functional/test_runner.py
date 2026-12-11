@@ -145,6 +145,7 @@ BASE_SCRIPTS= [
     'p2p_timeouts.py',
     'p2p_mempool.py',                           # ~ 46 sec
     'rpc_named_arguments.py',                   # ~ 45 sec
+    'interface_rpc.py',
     'feature_help.py',                          # ~ 30 sec
     'feature_shutdown.py',
 
@@ -221,6 +222,7 @@ LEGACY_SKIP_TESTS = [
     'interface_bitcoin_cli.py',
     'interface_http.py',
     'interface_rest.py',
+    'interface_rpc.py',
     'mempool_reorg.py',
     'mempool_resurrect.py',
     'mempool_spend_coinbase.py',
