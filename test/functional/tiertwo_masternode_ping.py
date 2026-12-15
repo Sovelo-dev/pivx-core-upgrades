@@ -9,7 +9,9 @@ pings on demand. Here, instead, mocktime is disabled, and we just wait with
 time.sleep to verify that masternodes send pings correctly.
 """
 
+from concurrent.futures import Future
 import os
+from threading import Thread
 import time
 
 from test_framework.test_framework import PivxTestFramework
@@ -18,7 +20,9 @@ from test_framework.util import (
     assert_greater_than,
     assert_raises_rpc_error,
     Decimal,
+    get_rpc_proxy,
     p2p_port,
+    rpc_url,
 )
 
 
@@ -117,9 +121,44 @@ class MasternodePingTest(PivxTestFramework):
 
         last_seen = [self.get_mn_lastseen(node, collateralTxId) for node in self.nodes]
         self.log.info("Current lastseen: %s" % str(last_seen))
-        self.log.info("Waiting 2 * 25 seconds and check new lastseen...")
-        time.sleep(50)
-        new_last_seen = [self.get_mn_lastseen(node, collateralTxId) for node in self.nodes]
+        # On regtest a ping is scheduled every 25 seconds. Peers can
+        # ignore an early ping and accept the next one. Allow one extra
+        # interval for scheduling and propagation on a busy host.
+        deadline = time.monotonic() + 75
+        new_last_seen = last_seen.copy()
+
+        def time_left():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError("Ping did not advance on all nodes within 75s: "
+                                     f"{last_seen} -> {new_last_seen}")
+            return remaining
+
+        def read_peers(result):
+            try:
+                observed = []
+                for node in self.nodes:
+                    # Keep the normal framework connection available for
+                    # teardown even if this separate test connection stalls.
+                    url = node.url or rpc_url(node.datadir, node.index, node.rpchost)
+                    proxy = get_rpc_proxy(url, node.index, timeout=time_left(),
+                                          coveragedir=node.coverage_dir)
+                    observed.append(self.get_mn_lastseen(proxy, collateralTxId))
+                result.set_result(observed)
+            except Exception as exc:
+                result.set_exception(exc)
+
+        while True:
+            # A per-socket timeout alone cannot bound transport retries.
+            # Do not wait for a stuck read when the test process exits.
+            time_left()
+            result = Future()
+            Thread(target=read_peers, args=(result,), daemon=True).start()
+            new_last_seen = result.result(timeout=time_left())
+            remaining = time_left()
+            if all(new > old for new, old in zip(new_last_seen, last_seen)):
+                break
+            time.sleep(min(1, remaining))
         self.log.info("New lastseen: %s" % str(new_last_seen))
         for i in range(self.num_nodes):
             assert_greater_than(new_last_seen[i], last_seen[i])

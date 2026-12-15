@@ -329,10 +329,8 @@ def main():
         print("Tests currently disabled on Windows by default. Use --force option to enable")
         sys.exit(0)
 
-    if not (enable_wallet and enable_utils and enable_pivxd):
-        print("No functional tests to run. Wallet, utils, and pivxd must all be enabled")
-        print("Rerun `configure` with -enable-wallet, -with-utils and -with-daemon and rerun make")
-        sys.exit(0)
+    if not (enable_utils and enable_pivxd):
+        sys.exit("Functional tests require utils and pivxd")
 
     # Build list of tests
     if args.all:
@@ -368,13 +366,21 @@ def main():
         tests_excl = [re.sub(r"\.py$", "", t) + ".py" for t in args.exclude.split(',')]
         for exclude_test in tests_excl:
             if exclude_test in test_list:
-                test_list.remove(exclude_test)
+                test_list = [test for test in test_list if test != exclude_test]
             else:
                 print("{}WARNING!{} Test '{}' not found in current test list.".format(BOLD[1], BOLD[0], exclude_test))
 
     # If --legacywallet, remove extra test cases
     if args.legacywallet:
         test_list = [x for x in test_list if x not in LEGACY_SKIP_TESTS]
+
+    # In a walletless build the daemon can still verify that wallet RPCs
+    # are unavailable. Respect explicit selections and exclusions above.
+    if not enable_wallet:
+        if 'wallet_disable.py' not in test_list:
+            sys.exit("No selected tests support a wallet-disabled build")
+        # A repeated name must not trigger the wallet-dependent cache builder.
+        test_list = ['wallet_disable.py']
 
     if not test_list:
         print("No valid test scripts specified. Check that your test is in one "
