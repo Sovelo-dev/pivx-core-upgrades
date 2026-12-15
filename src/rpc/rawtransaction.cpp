@@ -14,6 +14,7 @@
 #include "policy/policy.h"
 #include "primitives/transaction.h"
 #include "rpc/server.h"
+#include "script/ismine.h"
 #include "script/script.h"
 #include "script/script_error.h"
 #include "script/sign.h"
@@ -21,10 +22,10 @@
 #include "uint256.h"
 #include "utilmoneystr.h"
 #include "validationinterface.h"
+#include "wallet/rpcwallet.h"
 #ifdef ENABLE_WALLET
 #include "sapling/address.h"
 #include "sapling/key_io_sapling.h"
-#include "wallet/rpcwallet.h"
 #include "wallet/wallet.h"
 #endif
 
@@ -87,6 +88,7 @@ void TxToJSON(CWallet* const pwallet, const CTransaction& tx, const CBlockIndex*
     // data into the returned UniValue.
     TxToUniv(tx, uint256(), entry);
 
+#ifdef ENABLE_WALLET
     // Sapling
     if (pwallet && tx.IsShieldedTx()) {
         // Add information that only this wallet knows about the transaction if is possible
@@ -100,6 +102,7 @@ void TxToJSON(CWallet* const pwallet, const CTransaction& tx, const CBlockIndex*
             entry.pushKV("shielded_addresses", addrs);
         }
     }
+#endif
 
     // Special txes
     if (tx.IsSpecialTx()) {
@@ -508,7 +511,9 @@ static void TxInErrorToJSON(const CTxIn& txin, UniValue& vErrorsRet, const std::
 
 UniValue signrawtransaction(const JSONRPCRequest& request)
 {
+#ifdef ENABLE_WALLET
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+#endif
 
     if (request.fHelp || request.params.size() < 1 || request.params.size() > 4)
         throw std::runtime_error(

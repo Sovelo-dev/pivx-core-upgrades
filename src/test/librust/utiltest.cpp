@@ -33,10 +33,12 @@ CKey AddTestCKeyToKeyStore(CBasicKeyStore& keyStore, bool genNewKey) {
     return tsk;
 }
 
+#ifdef ENABLE_WALLET
 CKey AddTestCKeyToWallet(CWallet& wallet, bool genNewKey) {
     LOCK(wallet.cs_wallet);
     return AddTestCKeyToKeyStore(wallet, genNewKey);
 }
+#endif
 
 TestSaplingNote GetTestSaplingNote(const libzcash::SaplingPaymentAddress& pa, CAmount value) {
     // Generate dummy Sapling note
@@ -47,6 +49,7 @@ TestSaplingNote GetTestSaplingNote(const libzcash::SaplingPaymentAddress& pa, CA
     return { note, tree };
 }
 
+#ifdef ENABLE_WALLET
 CWalletTx GetValidSaplingReceive(const Consensus::Params& consensusParams,
                                  CBasicKeyStore& keyStoreFrom,
                                  std::vector<TransparentInput> vIn,
@@ -108,6 +111,7 @@ CWalletTx GetValidSaplingReceive(const Consensus::Params& consensusParams,
             pwalletIn
     );
 }
+#endif
 
 CScript CreateDummyDestinationScript() {
     CKey key = CreateCkey(true);

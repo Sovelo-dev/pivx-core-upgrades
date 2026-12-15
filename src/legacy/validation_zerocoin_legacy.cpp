@@ -4,7 +4,8 @@
 #include "legacy/validation_zerocoin_legacy.h"
 
 #include "libzerocoin/CoinSpend.h"
-#include "wallet/wallet.h"
+#include "chainparams.h"
+#include "validation.h"
 #include "zpiv/zpivmodule.h"
 
 bool DisconnectZerocoinTx(const CTransaction& tx)

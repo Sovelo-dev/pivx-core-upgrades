@@ -7,7 +7,6 @@
 
 #include "kernel.h"
 
-#include "db.h"
 #include "legacy/stakemodifier.h"
 #include "policy/policy.h"
 #include "script/interpreter.h"

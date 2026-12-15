@@ -6,6 +6,7 @@
 #include "test/librust/sapling_test_fixture.h"
 #include "test/librust/utiltest.h"
 
+#include "consensus/validation.h"
 #include "sapling/sapling.h"
 #include "sapling/transaction_builder.h"
 #include "sapling/sapling_validation.h"

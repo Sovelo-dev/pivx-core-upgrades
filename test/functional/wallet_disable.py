@@ -5,7 +5,7 @@
 """Test a node with the -disablewallet option.
 
 - Test that validateaddress RPC works when running with -disablewallet
-- Test that it is not possible to mine to an invalid address.
+- Test that creating a budget fee transaction requires a loaded wallet.
 """
 
 from test_framework.test_framework import PivxTestFramework
@@ -20,6 +20,8 @@ class DisableWalletTest (PivxTestFramework):
     def run_test (self):
         # Make sure wallet is really disabled
         assert_raises_rpc_error(-32601, 'Method not found: getwalletinfo', self.nodes[0].getwalletinfo)
+        assert_raises_rpc_error(-32601, 'Method not found (disabled)',
+                                self.nodes[0].createrawmnfinalbudget, "test", 144, [])
         x = self.nodes[0].validateaddress('3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy')
         assert x['isvalid'] == False
         x = self.nodes[0].validateaddress('xwMWGTnBNUmGxMm8vfAdbL45bWXyVTYctd')

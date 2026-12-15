@@ -31,6 +31,8 @@
 
 extern void TryATMP(const CMutableTransaction& mtx, bool fOverrideFees);
 extern void RelayTx(const uint256& hashTx);
+#else
+class CWallet;
 #endif//ENABLE_WALLET
 
 enum ProRegParam {
@@ -673,9 +675,9 @@ UniValue protx_register_fund(const JSONRPCRequest& request)
 
 #endif  //ENABLE_WALLET
 
+#ifdef ENABLE_WALLET
 static bool CheckWalletOwnsScript(CWallet* pwallet, const CScript& script)
 {
-#ifdef ENABLE_WALLET
     if (!pwallet)
         return false;
     AssertLockHeld(pwallet->cs_wallet);
@@ -689,10 +691,8 @@ static bool CheckWalletOwnsScript(CWallet* pwallet, const CScript& script)
             return true;
     }
     return false;
-#else
-    return false;
-#endif
 }
+#endif
 
 static UniValue ToJson(const CMasternodeMetaInfoPtr& info)
 {
@@ -717,6 +717,7 @@ static void AddDMNEntryToList(UniValue& ret, CWallet* pwallet, const CDeterminis
     bool ownsCollateral{false};
     bool ownsPayeeScript{false};
 
+#ifdef ENABLE_WALLET
     // No need to check wallet if not wallet_only and not verbose
     bool skipWalletCheck = !fFromWallet && !fVerbose;
 
@@ -731,6 +732,7 @@ static void AddDMNEntryToList(UniValue& ret, CWallet* pwallet, const CDeterminis
             ownsCollateral = CheckWalletOwnsScript(pwallet, collTx->vout[dmn->collateralOutpoint.n].scriptPubKey);
         }
     }
+#endif
 
     if (fFromWallet && !hasOwnerKey && !hasVotingKey && !ownsCollateral && !ownsPayeeScript) {
         // not one of ours

@@ -27,7 +27,11 @@
 #include "utilstrencodings.h"
 #include "validation.h"
 #include "validationinterface.h"
+#ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
+#else
+class CWallet;
+#endif
 #include "warnings.h"
 
 #include <stdint.h>
@@ -1259,7 +1263,8 @@ UniValue invalidateblock(const JSONRPCRequest& request)
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
 
         CBlockIndex* pblockindex = mapBlockIndex[hash];
-        // For each wallet in your wallet list
+#ifdef ENABLE_WALLET
+        // Rebuild wallet witnesses before disconnecting the block if needed.
         std::string errString = "";
         for (auto* pwallet : vpwallets) {
             //Do we need to recreate the witnesscache or is the current one enough?
@@ -1269,6 +1274,7 @@ UniValue invalidateblock(const JSONRPCRequest& request)
                 }
             }
         }
+#endif
         InvalidateBlock(state, Params(), pblockindex);
     }
 

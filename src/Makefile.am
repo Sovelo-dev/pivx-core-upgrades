@@ -393,6 +393,8 @@ libbitcoin_server_a_SOURCES = \
   init.cpp \
   tiertwo/init.cpp \
   dbwrapper.cpp \
+  kernel.cpp \
+  legacy/stakemodifier.cpp \
   legacy/validation_zerocoin_legacy.cpp \
   sapling/sapling_validation.cpp \
   merkleblock.cpp \
@@ -422,6 +424,8 @@ libbitcoin_server_a_SOURCES = \
   sporkdb.cpp \
   timedata.cpp \
   torcontrol.cpp \
+  stakeinput.cpp \
+  zpiv/zpos.cpp \
   txdb.cpp \
   sapling/sapling_txdb.cpp \
   txmempool.cpp \
@@ -448,8 +452,6 @@ libbitcoin_wallet_a_SOURCES = \
   interfaces/wallet.cpp \
   addressbook.cpp \
   crypter.cpp \
-  legacy/stakemodifier.cpp \
-  kernel.cpp \
   wallet/db.cpp \
   wallet/fees.cpp \
   wallet/init.cpp \
@@ -461,8 +463,6 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/wallet.cpp \
   wallet/walletdb.cpp \
   wallet/walletutil.cpp \
-  stakeinput.cpp \
-  zpiv/zpos.cpp \
   $(BITCOIN_CORE_H) \
   $(LIBSAPLING_H)
 
@@ -643,10 +643,14 @@ libsapling_a_SOURCES = \
   sapling/note.cpp \
   sapling/zip32.cpp \
   sapling/crypter_sapling.cpp \
-  sapling/saplingscriptpubkeyman.cpp \
   sapling/incrementalmerkletree.cpp \
-  sapling/transaction_builder.cpp \
+  sapling/transaction_builder.cpp
+
+if ENABLE_WALLET
+libsapling_a_SOURCES += \
+  sapling/saplingscriptpubkeyman.cpp \
   sapling/sapling_operation.cpp
+endif
 
 if GLIBC_BACK_COMPAT
 libsapling_a_SOURCES += compat/glibc_compat.cpp

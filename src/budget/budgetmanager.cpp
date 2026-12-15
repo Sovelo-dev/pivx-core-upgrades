@@ -158,6 +158,7 @@ uint256 CBudgetManager::SubmitFinalBudget()
 
     // See if collateral tx exists
     if (!mapUnconfirmedFeeTx.count(budgetHash)) {
+#ifdef ENABLE_WALLET
         // create the collateral tx, send it to the network and return
         CTransactionRef wtx;
         // Get our change address
@@ -183,6 +184,7 @@ uint256 CBudgetManager::SubmitFinalBudget()
             LogPrint(BCLog::MNBUDGET,"%s: Collateral sent. txid: %s\n", __func__, collateraltxid.ToString());
             return budgetHash;
         }
+#endif
         return UINT256_ZERO;
     }
 

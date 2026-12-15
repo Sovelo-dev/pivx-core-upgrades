@@ -18,7 +18,9 @@
 #include "tiertwo/masternode_meta_manager.h"
 #include "tiertwo/netfulfilledman.h"
 #include "validation.h"
+#ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
+#endif
 
 #include <boost/thread.hpp>
 

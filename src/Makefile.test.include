@@ -171,7 +171,6 @@ SAPLING_TESTS =\
     test/librust/sapling_note_tests.cpp \
     test/librust/sapling_keystore_tests.cpp \
     test/librust/zip32_tests.cpp \
-    test/librust/wallet_zkeys_tests.cpp \
     test/librust/merkletree_tests.cpp \
     test/librust/transaction_builder_tests.cpp
 
@@ -181,6 +180,7 @@ BITCOIN_TESTS += \
   wallet/test/crypto_tests.cpp
 
 SAPLING_TESTS +=\
+  test/librust/wallet_zkeys_tests.cpp \
   test/librust/sapling_rpc_wallet_tests.cpp \
   test/librust/sapling_wallet_tests.cpp \
   wallet/test/wallet_shielded_balances_tests.cpp \

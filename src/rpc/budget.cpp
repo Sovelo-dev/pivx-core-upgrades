@@ -6,7 +6,6 @@
 #include "chainparams.h"
 #include "budget/budgetmanager.h"
 #include "budget/budgetutil.h"
-#include "db.h"
 #include "evo/deterministicmns.h"
 #include "key_io.h"
 #include "masternode-payments.h"
@@ -17,9 +16,9 @@
 #include "tiertwo/tiertwo_sync_state.h"
 #include "rpc/server.h"
 #include "utilmoneystr.h"
+#include "wallet/rpcwallet.h"
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
-#include "wallet/rpcwallet.h"
 #endif
 
 #include <univalue.h>
@@ -101,6 +100,7 @@ void checkBudgetInputs(const UniValue& params, std::string &strProposalName, std
         throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid amount - Payment of %s more than max of %s", FormatMoney(nAmount), FormatMoney(nTotalBudget)));
 }
 
+#ifdef ENABLE_WALLET
 UniValue preparebudget(const JSONRPCRequest& request)
 {
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
@@ -169,6 +169,7 @@ UniValue preparebudget(const JSONRPCRequest& request)
 
     return wtx->GetHash().ToString();
 }
+#endif
 
 UniValue submitbudget(const JSONRPCRequest& request)
 {
@@ -289,10 +290,14 @@ UniValue mnbudgetvote(const JSONRPCRequest& request)
 
     // DMN require wallet with voting key
     if (!fLegacyMN) {
+#ifdef ENABLE_WALLET
         if (!EnsureWalletIsAvailable(pwallet, false)) {
             return NullUniValue;
         }
         EnsureWalletIsUnlocked(pwallet);
+#else
+        throw JSONRPCError(RPC_METHOD_NOT_FOUND, "Deterministic voting requires a wallet");
+#endif
     }
 
     bool isAlias = false;
@@ -604,17 +609,22 @@ UniValue createrawmnfinalbudget(const JSONRPCRequest& request)
     }
 
     if (!txFeeId) {
+#ifdef ENABLE_WALLET
+        CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
+        if (!EnsureWalletIsAvailable(pwallet, false)) return NullUniValue;
+        LOCK2(cs_main, pwallet->cs_wallet);
+        EnsureWalletIsUnlocked(pwallet);
         CFinalizedBudget tempBudget(budName, nBlockStart, vecTxBudgetPayments, UINT256_ZERO);
         const uint256& budgetHash = tempBudget.GetHash();
 
         // create fee tx
         CTransactionRef wtx;
-        CReserveKey keyChange(vpwallets[0]);
-        if (!vpwallets[0]->CreateBudgetFeeTX(wtx, budgetHash, keyChange, BUDGET_FEE_TX)) {
+        CReserveKey keyChange(pwallet);
+        if (!pwallet->CreateBudgetFeeTX(wtx, budgetHash, keyChange, BUDGET_FEE_TX)) {
             throw std::runtime_error("Can't make collateral transaction");
         }
         // Send the tx to the network
-        const CWallet::CommitResult& res = vpwallets[0]->CommitTransaction(wtx, keyChange, g_connman.get());
+        const CWallet::CommitResult& res = pwallet->CommitTransaction(wtx, keyChange, g_connman.get());
         UniValue ret(UniValue::VOBJ);
         if (res.status == CWallet::CommitStatus::OK) {
             ret.pushKV("result", "tx_fee_sent");
@@ -623,6 +633,9 @@ UniValue createrawmnfinalbudget(const JSONRPCRequest& request)
             ret.pushKV("result", "error");
         }
         return ret;
+#else
+        throw JSONRPCError(RPC_METHOD_NOT_FOUND, "Method not found (disabled)");
+#endif
     }
 
     UniValue ret(UniValue::VOBJ);
@@ -700,8 +713,12 @@ UniValue mnfinalbudget(const JSONRPCRequest& request)
         bool fLegacyMN = !deterministicMNManager->IsDIP3Enforced() || (request.params.size() > 2 && request.params[2].get_bool());
 
         // DMN require wallet with operator keys for vote-many
-        if (!fLegacyMN && strCommand == "vote-many" && !EnsureWalletIsAvailable(pwallet, false)) {
-            return NullUniValue;
+        if (!fLegacyMN && strCommand == "vote-many") {
+#ifdef ENABLE_WALLET
+            if (!EnsureWalletIsAvailable(pwallet, false)) return NullUniValue;
+#else
+            throw JSONRPCError(RPC_METHOD_NOT_FOUND, "Deterministic voting requires a wallet");
+#endif
         }
 
         return (strCommand == "vote-many" ? mnBudgetVoteInner(pwallet, fLegacyMN, hash, true, CBudgetVote::VOTE_YES, nullopt)
@@ -808,7 +825,9 @@ static const CRPCCommand commands[] =
     { "budget",             "mnbudgetrawvote",        &mnbudgetrawvote,        true,  {"collat_txid","collat_vout","hash","votecast","time","sig"} },
     { "budget",             "mnbudgetvote",           &mnbudgetvote,           true,  {"mode","hash","votecast","alias","legacy"} },
     { "budget",             "mnfinalbudget",          &mnfinalbudget,          true,  {"command"} },
+#ifdef ENABLE_WALLET
     { "budget",             "preparebudget",          &preparebudget,          true,  {"name","url","npayments","start","address","monthly_payment"} },
+#endif
     { "budget",             "submitbudget",           &submitbudget,           true,  {"name","url","npayments","start","address","monthly_payment","fee_txid"}  },
 
     /** Not shown in help */

@@ -4,11 +4,12 @@
 
 #include "test/test_pivx.h"
 #include "blockassembler.h"
+#include "consensus/tx_verify.h"
 #include "primitives/transaction.h"
 #include "sapling/sapling_validation.h"
 #include "test/librust/utiltest.h"
 #include "util/blockstatecatcher.h"
-#include "wallet/test/wallet_test_fixture.h"
+#include "validation.h"
 
 #include <boost/test/unit_test.hpp>
 
@@ -119,7 +120,7 @@ void CheckMempoolZcRejection(CMutableTransaction& mtx, const std::string& expect
 /*
  * Running on regtest to have v5 upgrade enforced at block 1 and test in-block zc rejection
  */
-BOOST_FIXTURE_TEST_CASE(zerocoin_rejection_tests, WalletRegTestingSetup)
+BOOST_FIXTURE_TEST_CASE(zerocoin_rejection_tests, RegTestingSetup)
 {
     UpdateNetworkUpgradeParameters(Consensus::UPGRADE_V5_0, Consensus::NetworkUpgrade::ALWAYS_ACTIVE);
     UpdateNetworkUpgradeParameters(Consensus::UPGRADE_ZC_PUBLIC, Consensus::NetworkUpgrade::ALWAYS_ACTIVE);
@@ -127,7 +128,7 @@ BOOST_FIXTURE_TEST_CASE(zerocoin_rejection_tests, WalletRegTestingSetup)
 
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     CScript scriptPubKey = CScript() << OP_DUP << OP_HASH160 << ParseHex("8d5b4f83212214d6ef693e02e6d71969fddad976") << OP_EQUALVERIFY << OP_CHECKSIG;
-    BOOST_CHECK(pblocktemplate = BlockAssembler(Params(), false).CreateNewBlock(scriptPubKey, &m_wallet, false));
+    BOOST_CHECK(pblocktemplate = BlockAssembler(Params(), false).CreateNewBlock(scriptPubKey, nullptr, false));
     pblocktemplate->block.hashPrevBlock = chainparams.GetConsensus().hashGenesisBlock;
 
     // Base tx

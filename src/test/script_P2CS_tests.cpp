@@ -4,12 +4,16 @@
 #include "key.h"
 #include "key_io.h"
 #include "policy/policy.h"
+#include "test/test_pivx.h"
+#include "script/sign.h"
+#ifdef ENABLE_WALLET
 #include "wallet/test/wallet_test_fixture.h"
 #include "wallet/wallet.h"
+#endif
 
 #include <boost/test/unit_test.hpp>
 
-BOOST_FIXTURE_TEST_SUITE(script_P2CS_tests, WalletTestingSetup)
+BOOST_FIXTURE_TEST_SUITE(script_P2CS_tests, TestingSetup)
 
 void CheckValidKeyId(const CTxDestination& dest, const CKeyID& expectedKey)
 {
@@ -295,13 +299,23 @@ void FakeUnlockColdStake(CMutableTransaction& tx, const CScript& prevScript, con
     tx.vin[0].scriptSig << vchSig << ToByteVector(key.GetPubKey()) << OP_DUP << OP_HASH160 << ToByteVector(key.GetPubKey().GetID());
 }
 
+BOOST_AUTO_TEST_CASE(fake_script_classification)
+{
+    CKey stakerKey, ownerKey;
+    stakerKey.MakeNewKey(true);
+    ownerKey.MakeNewKey(true);
+    const CScript script = GetFakeLockingScript(stakerKey.GetPubKey().GetID(), ownerKey.GetPubKey().GetID());
+    BOOST_CHECK_MESSAGE(!script.IsPayToColdStaking(), "Fake script passes as P2CS");
+}
+
+#ifdef ENABLE_WALLET
 static void setupWallet(CWallet& wallet)
 {
     wallet.SetMinVersion(FEATURE_SAPLING);
     wallet.SetupSPKM(false);
 }
 
-BOOST_AUTO_TEST_CASE(fake_script_test)
+BOOST_FIXTURE_TEST_CASE(fake_script_test, WalletTestingSetup)
 {
     CWallet& wallet = m_wallet;
     LOCK(wallet.cs_wallet);
@@ -310,10 +324,10 @@ BOOST_AUTO_TEST_CASE(fake_script_test)
     stakerKey.MakeNewKey(true);
     CKeyID stakerId = stakerKey.GetPubKey().GetID();
     CPubKey ownerPubKey;
-    BOOST_ASSERT(wallet.GetKeyFromPool(ownerPubKey));
+    BOOST_REQUIRE(wallet.GetKeyFromPool(ownerPubKey));
     const CKeyID& ownerId = ownerPubKey.GetID();
     CKey ownerKey;          // owner key (in the wallet)
-    BOOST_ASSERT(wallet.GetKey(ownerId, ownerKey));
+    BOOST_REQUIRE(wallet.GetKey(ownerId, ownerKey));
 
     const CScript& scriptP2CS = GetFakeLockingScript(stakerId, ownerId);
 
@@ -328,7 +342,10 @@ BOOST_AUTO_TEST_CASE(fake_script_test)
 
     // the output amount is NOT credited to the owner wallet
     wallet.AddToWallet({&wallet, MakeTransactionRef(CTransaction(txFrom))});
-    BOOST_CHECK_EQUAL(wallet.GetWalletTx(txFrom.GetHash())->GetAvailableCredit(false, ISMINE_SPENDABLE_TRANSPARENT), 0);
+    const auto* creditTx = wallet.GetWalletTx(txFrom.GetHash());
+    BOOST_REQUIRE(creditTx);
+    BOOST_CHECK_EQUAL(creditTx->GetAvailableCredit(false, ISMINE_SPENDABLE_TRANSPARENT), 0);
 }
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

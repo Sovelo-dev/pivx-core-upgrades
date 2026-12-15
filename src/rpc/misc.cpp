@@ -19,8 +19,8 @@
 #include "timedata.h"
 #include "tiertwo/tiertwo_sync_state.h"
 #include "util/system.h"
-#ifdef ENABLE_WALLET
 #include "wallet/rpcwallet.h"
+#ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
 #endif
 #include "warnings.h"
@@ -49,7 +49,9 @@ UniValue getsupplyinfo(const JSONRPCRequest& request);
  **/
 UniValue getinfo(const JSONRPCRequest& request)
 {
+#ifdef ENABLE_WALLET
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+#endif
 
     if (request.fHelp || request.params.size() != 0)
         throw std::runtime_error(

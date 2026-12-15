@@ -168,6 +168,7 @@ static mnKeyList getMNKeysForActiveMasternode(UniValue& resultsObj)
 // Deterministic masternodes
 static mnKeyList getDMNVotingKeys(CWallet* const pwallet, const Optional<std::string>& mnAliasFilter, bool fFinal, UniValue& resultsObj, int& failed)
 {
+#ifdef ENABLE_WALLET
     if (!pwallet) {
         throw std::runtime_error( "Wallet (with voting key) not found.");
     }
@@ -210,6 +211,9 @@ static mnKeyList getDMNVotingKeys(CWallet* const pwallet, const Optional<std::st
     });
 
     return mnKeys;
+#else
+    throw std::runtime_error("Deterministic voting requires a wallet.");
+#endif
 }
 
 static mnKeyList getDMNKeysForActiveMasternode(UniValue& resultsObj)

@@ -10,7 +10,12 @@
 #include "sapling/incrementalmerkletree.h"
 #include "sapling/note.h"
 #include "sapling/noteencryption.h"
+#include "keystore.h"
+#include "primitives/transaction.h"
+#include "sapling/zip32.h"
+#ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
+#endif
 
 struct TestSaplingNote {
     libzcash::SaplingNote note;
@@ -32,7 +37,9 @@ struct TransparentInput {
 libzcash::SaplingExtendedSpendingKey GetTestMasterSaplingSpendingKey();
 
 CKey AddTestCKeyToKeyStore(CBasicKeyStore& keyStore, bool genNewKey = false);
+#ifdef ENABLE_WALLET
 CKey AddTestCKeyToWallet(CWallet& wallet, bool genNewKey = false);
+#endif
 
 /**
  * Generates a dummy destination script
@@ -45,6 +52,7 @@ CScript CreateDummyDestinationScript();
 TestSaplingNote GetTestSaplingNote(const libzcash::SaplingPaymentAddress& pa, CAmount value);
 
 
+#ifdef ENABLE_WALLET
 /**
  * One or many inputs from keyStoreFrom, one or many shielded outputs to pwalletIn (if not nullptr).
  */
@@ -73,5 +81,7 @@ CWalletTx GetValidSaplingReceive(const Consensus::Params& consensusParams,
                                  CAmount value,
                                  bool genNewKey = false,
                                  const CWallet* pwalletIn = nullptr);
+
+#endif // ENABLE_WALLET
 
 #endif // PIVX_TEST_LIBRUST_UTILTEST_H

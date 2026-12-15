@@ -10,7 +10,9 @@
 #include "netbase.h"
 #include "sync.h"
 #include "tiertwo/tiertwo_sync_state.h"
+#ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
+#endif
 
 #define MASTERNODE_MIN_MNP_SECONDS_REGTEST 90
 #define MASTERNODE_MIN_MNB_SECONDS_REGTEST 25
@@ -218,6 +220,7 @@ CMasternodeBroadcast::CMasternodeBroadcast(const CMasternode& mn) :
         CMasternode(mn)
 { }
 
+#ifdef ENABLE_WALLET
 bool CMasternodeBroadcast::Create(const std::string& strService,
                                   const std::string& strKeyMasternode,
                                   const std::string& strTxHash,
@@ -286,6 +289,7 @@ bool CMasternodeBroadcast::Create(const std::string& strService,
     CTxIn txin(collateralOut.hash, collateralOut.n);
     return Create(txin, _service, keyCollateralAddressNew, pubKeyCollateralAddressNew, keyMasternodeNew, pubKeyMasternodeNew, strErrorRet, mnbRet);
 }
+#endif
 
 bool CMasternodeBroadcast::Create(const CTxIn& txin,
                                   const CService& service,

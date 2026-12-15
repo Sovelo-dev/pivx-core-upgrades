@@ -4,7 +4,6 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "activemasternode.h"
-#include "db.h"
 #include "evo/deterministicmns.h"
 #include "key_io.h"
 #include "masternode-payments.h"
@@ -349,6 +348,7 @@ UniValue masternodecurrent(const JSONRPCRequest& request)
     throw std::runtime_error("unknown");
 }
 
+#ifdef ENABLE_WALLET
 bool StartMasternodeEntry(UniValue& statusObjRet, CMasternodeBroadcast& mnbRet, bool& fSuccessRet, const CMasternodeConfig::CMasternodeEntry& mne, std::string& errorMessage, std::string strCommand = "")
 {
     int nIndex;
@@ -371,6 +371,7 @@ bool StartMasternodeEntry(UniValue& statusObjRet, CMasternodeBroadcast& mnbRet, 
 
     return true;
 }
+#endif
 
 void RelayMNB(CMasternodeBroadcast& mnb, const bool fSuccess, int& successful, int& failed)
 {
@@ -409,6 +410,7 @@ void SerializeMNB(UniValue& statusObjRet, const CMasternodeBroadcast& mnb, const
     return SerializeMNB(statusObjRet, mnb, fSuccess, successful, failed);
 }
 
+#ifdef ENABLE_WALLET
 UniValue startmasternode(const JSONRPCRequest& request)
 {
     // Skip after legacy obsolete. !TODO: remove when transition to DMN is complete
@@ -544,6 +546,7 @@ UniValue startmasternode(const JSONRPCRequest& request)
     }
     throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid set name %s.", strCommand));
 }
+#endif
 
 UniValue createmasternodekey(const JSONRPCRequest& request)
 {
@@ -564,6 +567,7 @@ UniValue createmasternodekey(const JSONRPCRequest& request)
     return KeyIO::EncodeSecret(secret);
 }
 
+#ifdef ENABLE_WALLET
 UniValue getmasternodeoutputs(const JSONRPCRequest& request)
 {
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
@@ -607,6 +611,7 @@ UniValue getmasternodeoutputs(const JSONRPCRequest& request)
 
     return ret;
 }
+#endif
 
 UniValue listmasternodeconf(const JSONRPCRequest& request)
 {
@@ -913,6 +918,7 @@ bool DecodeHexMnb(CMasternodeBroadcast& mnb, std::string strHexMnb) {
     return true;
 }
 
+#ifdef ENABLE_WALLET
 UniValue createmasternodebroadcast(const JSONRPCRequest& request)
 {
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
@@ -1023,6 +1029,7 @@ UniValue createmasternodebroadcast(const JSONRPCRequest& request)
     }
     return NullUniValue;
 }
+#endif
 
 UniValue decodemasternodebroadcast(const JSONRPCRequest& request)
 {
@@ -1120,11 +1127,15 @@ UniValue relaymasternodebroadcast(const JSONRPCRequest& request)
 static const CRPCCommand commands[] =
 { //  category              name                         actor (function)            okSafe argNames
   //  --------------------- ---------------------------  --------------------------  ------ --------
+#ifdef ENABLE_WALLET
     { "masternode",         "createmasternodebroadcast", &createmasternodebroadcast, true,  {"command","alias"} },
+#endif
     { "masternode",         "createmasternodekey",       &createmasternodekey,       true,  {} },
     { "masternode",         "decodemasternodebroadcast", &decodemasternodebroadcast, true,  {"hexstring"} },
     { "masternode",         "getmasternodecount",        &getmasternodecount,        true,  {} },
+#ifdef ENABLE_WALLET
     { "masternode",         "getmasternodeoutputs",      &getmasternodeoutputs,      true,  {} },
+#endif
     { "masternode",         "getmasternodescores",       &getmasternodescores,       true,  {"blocks"} },
     { "masternode",         "getmasternodestatus",       &getmasternodestatus,       true,  {} },
     { "masternode",         "getmasternodewinners",      &getmasternodewinners,      true,  {"blocks","filter"} },
@@ -1133,7 +1144,9 @@ static const CRPCCommand commands[] =
     { "masternode",         "listmasternodes",           &listmasternodes,           true,  {"filter"} },
     { "masternode",         "masternodecurrent",         &masternodecurrent,         true,  {} },
     { "masternode",         "relaymasternodebroadcast",  &relaymasternodebroadcast,  true,  {"hexstring"} },
+#ifdef ENABLE_WALLET
     { "masternode",         "startmasternode",           &startmasternode,           true,  {"set","lock_wallet","alias","reload_conf"} },
+#endif
 
     /** Not shown in help */
     { "hidden",             "getcachedblockhashes",      &getcachedblockhashes,      true,  {} },

@@ -163,6 +163,27 @@ class MultiWalletTest(PivxTestFramework):
         assert_equal(batch[0]["result"]["chain"], "regtest")
         #assert_equal(batch[1]["result"]["walletname"], "w1")
 
+        # Spending must use the selected wallet and require a full unlock.
+        w1.sendtoaddress(w2.getnewaddress(), 12)
+        w1.generate(1)
+        passphrase = os.urandom(16).hex()
+        w2.encryptwallet(passphrase)
+        w2.walletpassphrase(passphrase, 120, True)
+        args = ("selected", 144, [])
+        before = node.getrawmempool()
+        other_balance = w1.getbalance()
+        assert_raises_rpc_error(-13, "Please enter the wallet passphrase",
+                                w2.createrawmnfinalbudget, *args)
+        assert_equal(node.getrawmempool(), before)
+        w2.walletlock()
+        w2.walletpassphrase(passphrase, 120)
+        result = w2.createrawmnfinalbudget(*args)
+        assert_equal(result["result"], "tx_fee_sent")
+        assert_equal(w2.gettransaction(result["id"])["txid"], result["id"])
+        assert_equal(result["id"] in node.getrawmempool(), True)
+        assert_equal(w1.getbalance(), other_balance)
+        w2.walletlock()
+
 
 if __name__ == '__main__':
     MultiWalletTest().main()

@@ -6,6 +6,10 @@
 #ifndef PIVX_MASTERNODE_H
 #define PIVX_MASTERNODE_H
 
+#ifdef HAVE_CONFIG_H
+#include "config/pivx-config.h"
+#endif
+
 #include "key_io.h"
 #include "key.h"
 #include "messagesigner.h"
@@ -271,7 +275,9 @@ public:
 
     /// Create Masternode broadcast, needs to be relayed manually after that
     static bool Create(const CTxIn& vin, const CService& service, const CKey& keyCollateralAddressNew, const CPubKey& pubKeyCollateralAddressNew, const CKey& keyMasternodeNew, const CPubKey& pubKeyMasternodeNew, std::string& strErrorRet, CMasternodeBroadcast& mnbRet);
+#ifdef ENABLE_WALLET
     static bool Create(const std::string& strService, const std::string& strKey, const std::string& strTxHash, const std::string& strOutputIndex, std::string& strErrorRet, CMasternodeBroadcast& mnbRet, bool fOffline, int chainHeight);
+#endif
     static bool CheckDefaultPort(CService service, std::string& strErrorRet, const std::string& strContext);
 };
 
