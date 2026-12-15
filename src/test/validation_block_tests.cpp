@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
+#include <atomic>
 #include <boost/test/unit_test.hpp>
 
 #include "blockassembler.h"
@@ -11,13 +12,8 @@
 #include "pow.h"
 #include "random.h"
 #include "test/test_pivx.h"
-#include "util/blockstatecatcher.h"
 #include "validation.h"
 #include "validationinterface.h"
-
-
-#define ASSERT_WITH_MSG(cond, msg) if (!cond) { BOOST_ERROR(msg); }
-
 
 BOOST_FIXTURE_TEST_SUITE(validation_block_tests, RegTestingSetup)
 
@@ -47,7 +43,7 @@ struct TestSubscriber : public CValidationInterface {
     }
 };
 
-std::shared_ptr<CBlock> Block(const uint256& prev_hash)
+std::shared_ptr<CBlock> Block(const uint256& prev_hash, int height)
 {
     static int i = 0;
     static uint64_t time = Params().GenesisBlock().nTime;
@@ -61,6 +57,9 @@ std::shared_ptr<CBlock> Block(const uint256& prev_hash)
     pblock->nTime = ++time;
 
     CMutableTransaction txCoinbase(*pblock->vtx[0]);
+    // The assembler builds on the active tip, but this entire tree is generated
+    // before submission. Use the synthetic parent's height on each fork.
+    txCoinbase.vin[0].scriptSig = CScript() << height << OP_0;
     txCoinbase.vout.resize(1);
     pblock->vtx[0] = MakeTransactionRef(std::move(txCoinbase));
 
@@ -68,15 +67,15 @@ std::shared_ptr<CBlock> Block(const uint256& prev_hash)
 }
 
 // construct a valid block
-const std::shared_ptr<const CBlock> GoodBlock(const uint256& prev_hash)
+const std::shared_ptr<const CBlock> GoodBlock(const uint256& prev_hash, int height)
 {
-    return FinalizeBlock(Block(prev_hash));
+    return FinalizeBlock(Block(prev_hash, height));
 }
 
 // construct an invalid block (but with a valid header)
-const std::shared_ptr<const CBlock> BadBlock(const uint256& prev_hash)
+const std::shared_ptr<const CBlock> BadBlock(const uint256& prev_hash, int height)
 {
-    auto pblock = Block(prev_hash);
+    auto pblock = Block(prev_hash, height);
 
     CMutableTransaction coinbase_spend;
     coinbase_spend.vin.emplace_back(CTxIn(COutPoint(pblock->vtx[0]->GetHash(), 0), CScript(), 0));
@@ -89,22 +88,22 @@ const std::shared_ptr<const CBlock> BadBlock(const uint256& prev_hash)
     return ret;
 }
 
-void BuildChain(const uint256& root, int height, const unsigned int invalid_rate, const unsigned int branch_rate, const unsigned int max_size, std::vector<std::shared_ptr<const CBlock>>& blocks)
+void BuildChain(const uint256& root, int height, int max_height, const unsigned int invalid_rate, const unsigned int branch_rate, const unsigned int max_size, std::vector<std::shared_ptr<const CBlock>>& blocks)
 {
-    if (height <= 0 || blocks.size() >= max_size) return;
+    if (height > max_height || blocks.size() >= max_size) return;
 
     bool gen_invalid = GetRand(100) < invalid_rate;
     bool gen_fork = GetRand(100) < branch_rate;
 
-    const std::shared_ptr<const CBlock> pblock = gen_invalid ? BadBlock(root) : GoodBlock(root);
+    const std::shared_ptr<const CBlock> pblock = gen_invalid ? BadBlock(root, height) : GoodBlock(root, height);
     blocks.emplace_back(pblock);
     if (!gen_invalid) {
-        BuildChain(pblock->GetHash(), height - 1, invalid_rate, branch_rate, max_size, blocks);
+        BuildChain(pblock->GetHash(), height + 1, max_height, invalid_rate, branch_rate, max_size, blocks);
     }
 
     if (gen_fork) {
-        blocks.emplace_back(GoodBlock(root));
-        BuildChain(blocks.back()->GetHash(), height - 1, invalid_rate, branch_rate, max_size, blocks);
+        blocks.emplace_back(GoodBlock(root, height));
+        BuildChain(blocks.back()->GetHash(), height + 1, max_height, invalid_rate, branch_rate, max_size, blocks);
     }
 }
 
@@ -114,7 +113,7 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
     std::vector<std::shared_ptr<const CBlock>> blocks;
     while (blocks.size() < 50) {
         blocks.clear();
-        BuildChain(Params().GenesisBlock().GetHash(), 100, 15, 10, 500, blocks);
+        BuildChain(Params().GenesisBlock().GetHash(), 1, 100, 15, 10, 500, blocks);
     }
 
     // Connect the genesis block and drain any outstanding events
@@ -129,26 +128,21 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
     // create a bunch of threads that repeatedly process a block generated above at random
     // this will create parallelism and randomness inside validation - the ValidationInterface
     // will subscribe to events generated during block validation and assert on ordering invariance
+    std::atomic<size_t> rejected{blocks.size()};
     boost::thread_group threads;
     for (int i = 0; i < 10; i++) {
-        threads.create_thread([&blocks]() {
+        threads.create_thread([&blocks, &rejected]() {
             for (int i = 0; i < 1000; i++) {
-                auto block = blocks[GetRand(blocks.size() - 1)];
+                auto block = blocks[GetRand(blocks.size())];
                 ProcessNewBlock(block, nullptr);
             }
 
-            BlockStateCatcherWrapper sc(UINT256_ZERO);
-            sc.registerEvent();
-            // to make sure that eventually we process the full chain - do it here
-            for (const auto& block : blocks) {
-                if (block->vtx.size() == 1) {
-                    sc.get().setBlockHash(block->GetHash());
-                    bool processed = ProcessNewBlock(block, nullptr);
-                    // Future to do: "prevblk-not-found" here is the only valid reason to not check processed flag.
-                    std::string stateReason = sc.get().state.GetRejectReason();
-                    if (sc.get().found && (stateReason == "duplicate" || stateReason == "prevblk-not-found" ||
-                                              stateReason == "bad-prevblk" || stateReason == "blk-out-of-order")) continue;
-                    ASSERT_WITH_MSG(processed, ("Error: " + sc.get().state.GetRejectReason()).c_str());
+            // Parents precede children here, so every good block must be accepted
+            // (including repeats). Report failures after joining the workers.
+            for (size_t index = 0; index < blocks.size(); ++index) {
+                const auto& block = blocks[index];
+                if (block->vtx.size() == 1 && !ProcessNewBlock(block, nullptr)) {
+                    rejected = index;
                 }
             }
         });
@@ -162,6 +156,8 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
     SyncWithValidationInterfaceQueue();
     UnregisterValidationInterface(&sub);
 
+    BOOST_CHECK_MESSAGE(rejected == blocks.size(), "Rejected valid block at index " << rejected.load());
+    BOOST_CHECK_GT(WITH_LOCK(cs_main, return chainActive.Height()), 1);
     BOOST_CHECK_EQUAL(sub.m_expected_tip, WITH_LOCK(cs_main, return chainActive.Tip()->GetBlockHash()));
 }
 
