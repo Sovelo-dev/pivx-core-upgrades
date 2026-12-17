@@ -722,13 +722,16 @@ static void AddDMNEntryToList(UniValue& ret, CWallet* pwallet, const CDeterminis
     bool skipWalletCheck = !fFromWallet && !fVerbose;
 
     if (pwallet && !skipWalletCheck) {
+        // GetTransaction takes cs_main, which is always taken before cs_wallet (as in
+        // LOCK2(cs_main, cs_wallet)), so look up the collateral before locking the wallet.
+        CTransactionRef collTx;
+        uint256 hashBlock;
+        const bool haveCollTx = GetTransaction(dmn->collateralOutpoint.hash, collTx, hashBlock, true);
         LOCK(pwallet->cs_wallet);
         hasOwnerKey = pwallet->HaveKey(dmn->pdmnState->keyIDOwner);
         hasVotingKey = pwallet->HaveKey(dmn->pdmnState->keyIDVoting);
         ownsPayeeScript = CheckWalletOwnsScript(pwallet, dmn->pdmnState->scriptPayout);
-        CTransactionRef collTx;
-        uint256 hashBlock;
-        if (GetTransaction(dmn->collateralOutpoint.hash, collTx, hashBlock, true)) {
+        if (haveCollTx) {
             ownsCollateral = CheckWalletOwnsScript(pwallet, collTx->vout[dmn->collateralOutpoint.n].scriptPubKey);
         }
     }
