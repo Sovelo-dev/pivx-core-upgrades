@@ -22,6 +22,7 @@ static const char* DEFAULT_PLOT_PLOTLYURL = "https://cdn.plot.ly/plotly-latest.m
 static const int64_t DEFAULT_PLOT_WIDTH = 1024;
 static const int64_t DEFAULT_PLOT_HEIGHT = 768;
 
+int MeasureThroughput(const std::string& mode);
 void InitBLSTests();
 void CleanupBLSTests();
 void CleanupBLSDkgTests();
@@ -33,6 +34,7 @@ int main(int argc, char** argv)
     if (gArgs.IsArgSet("-?") || gArgs.IsArgSet("-h") || gArgs.IsArgSet("-help")) {
         std::cout << HelpMessageGroup(_("Options:"))
                   << HelpMessageOpt("-?", _("Print this help message and exit"))
+                  << HelpMessageOpt("-measure=prepare|verify|connect", _("Run one standalone regtest measurement mode (see bench/README.md)"))
                   << HelpMessageOpt("-list", _("List benchmarks without executing them. Can be combined with -scaling and -filter"))
                   << HelpMessageOpt("-evals=<n>", strprintf(_("Number of measurement evaluations to perform. (default: %u)"), DEFAULT_BENCH_EVALUATIONS))
                   << HelpMessageOpt("-filter=<regex>", strprintf(_("Regular expression filter to select benchmark by name (default: %s)"), DEFAULT_BENCH_FILTER))
@@ -53,6 +55,19 @@ int main(int argc, char** argv)
     InitBLSTests();
     SetupEnvironment();
     g_logger->m_print_to_file = false; // don't want to write to debug.log file
+
+    if (gArgs.IsArgSet("-measure")) {
+        int status = EXIT_FAILURE;
+        if (argc == 2) {
+            status = MeasureThroughput(gArgs.GetArg("-measure", ""));
+        } else {
+            std::cerr << "Use -measure by itself.\n";
+        }
+        CleanupBLSDkgTests();
+        CleanupBLSTests();
+        ECC_Stop();
+        return status;
+    }
 
     int64_t evaluations = gArgs.GetArg("-evals", DEFAULT_BENCH_EVALUATIONS);
     std::string regex_filter = gArgs.GetArg("-filter", DEFAULT_BENCH_FILTER);

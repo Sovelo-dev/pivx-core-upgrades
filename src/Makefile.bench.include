@@ -32,6 +32,7 @@ bench_bench_pivx_SOURCES = \
   bench/perf.h \
   bench/prevector.cpp \
   bench/rollingbloom.cpp \
+  bench/throughput.cpp \
   bench/util_time.cpp \
   bench/walletprocessblock.cpp
 
