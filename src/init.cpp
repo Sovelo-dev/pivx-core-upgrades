@@ -182,6 +182,7 @@ static std::unique_ptr<CCoinsViewErrorCatcher> pcoinscatcher;
 static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
 static boost::thread_group threadGroup;
+static boost::thread_group blockImport;
 static CScheduler scheduler;
 void Interrupt()
 {
@@ -231,8 +232,11 @@ void Shutdown()
 
     StopTorControl();
 
-    // After everything has been shut down, but before things get flushed, stop the
-    // CScheduler/checkqueue threadGroup
+    // The importer can be blocked on a validation queue barrier. Let the
+    // scheduler service it until import has stopped, even during startup.
+    blockImport.interrupt_all();
+    blockImport.join_all();
+
     scheduler.stop();
     threadGroup.interrupt_all();
     threadGroup.join_all();
@@ -1686,7 +1690,7 @@ bool AppInitMain()
     for (const std::string& strFile : gArgs.GetArgs("-loadblock")) {
         vImportFiles.emplace_back(strFile);
     }
-    threadGroup.create_thread(std::bind(&ThreadImport, vImportFiles));
+    blockImport.create_thread(std::bind(&ThreadImport, vImportFiles));
 
     // Wait for genesis block to be processed
     LogPrintf("Waiting for genesis block to be imported...\n");
