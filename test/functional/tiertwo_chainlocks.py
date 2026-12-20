@@ -5,7 +5,9 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 from test_framework.test_framework import PivxDMNTestFramework
-from test_framework.util import assert_equal
+from test_framework.util import assert_equal, wait_until
+from test_framework.messages import hash256, ser_string
+from statistics import median
 import time
 
 '''
@@ -31,6 +33,12 @@ class ChainLocksTest(PivxDMNTestFramework):
         self.log.info("DKG Session Started")
         (qfc, badmembers) = self.mine_quorum()
         assert_equal(171, miner.getblockcount())
+        self.check_final_commitment(qfc, valid=[1, 1, 1], signers=[1, 1, 1])
+        self.fixed_quorum = miner.getblockhash(160)
+        # Keep this fully populated quorum for all partition heights.
+        # Omit future DKG commitments, without changing ChainLock signing.
+        for member in self.mns:
+            self.nodes[member.idx].quorumdkgsimerror("commit-omit", 1)
 
         # in order to avoid sync issues signing sessions quorum selection looks for quorums mined at most at chaintip - 8 blocks.
         # let's round it and mine 10 blocks
@@ -96,6 +104,126 @@ class ChainLocksTest(PivxDMNTestFramework):
         self.nodes[1].generate(1)
         self.wait_for_chainlock(self.nodes[0], self.nodes[1].getbestblockhash())
         assert self.nodes[0].getbestblockhash() == self.nodes[1].getbestblockhash()
+
+        self.sync_blocks()
+        self.require_final(self.nodes, miner.getbestblockhash())
+        samples = []
+        for _ in range(20):
+            started = time.monotonic()
+            block = miner.generate(1)[0]
+            self.require_final(self.nodes, block)
+            samples.append(time.monotonic() - started)
+        self.log.info("20 ChainLocks across eight nodes, median %.3fs, worst %.3fs",
+                      median(samples), max(samples))
+        for scenario in ("stalled", "majority", "split"):
+            self.partition(miner, scenario)
+
+    @staticmethod
+    def require_final(nodes, target):
+        def locked():
+            return all(n.getbestblockhash() == target and n.getblock(target)["chainlock"] for n in nodes)
+        wait_until(locked, timeout=30)
+
+    def partition(self, miner, scenario):
+        parent = miner.getbestblockhash()
+        height = miner.getblockcount() + 1
+
+        def signing_quorum(node, at_height):
+            # The selection RPC uses the current tip. Recheck at each
+            # actual signing height, including the competing block.
+            assert_equal(node.listquorums()["llmq_test"], [self.fixed_quorum])
+            request = hash256(ser_string(b"clsig") + at_height.to_bytes(4, "little"))[::-1].hex()
+            assert_equal(node.quorumselectquorum(100, request)["quorumHash"], self.fixed_quorum)
+
+        signing_quorum(miner, height)
+        selected = self.fixed_quorum
+        group = self.get_quorum_members(selected)
+        assert_equal(len(group), 3)
+        valid = {m["proTxHash"] for m in miner.getquoruminfo(100, selected)["members"] if m["valid"]}
+        assert_equal(valid, {m.proTx for m in group})
+        self.wait_for_mn_connections(group)
+        # Even if a second quorum is selected at a later height, at most
+        # one masternode anywhere is online during the two negative cases.
+        live = 2 if scenario == "majority" else 1
+        keep = {m.idx for m in group[:live]}
+        offline = [self.nodes[m.idx] for m in self.mns if m.idx not in keep]
+        online = [n for n in self.nodes if n not in offline]
+        rival = self.nodes[group[-1].idx]
+        assert_equal(len(offline), 6 - live)
+        assert_equal(len(online), 2 + live)
+        for n in offline:
+            assert_equal(n.setnetworkactive(False), False)
+        wait_until(lambda: all(not n.getpeerinfo() for n in offline), timeout=15)
+        started = time.monotonic()
+        other = None
+        if scenario != "stalled":
+            other = rival.generate(1)[0]
+            assert_equal(rival.getblock(other)["previousblockhash"], parent)
+            assert_equal(rival.getblockcount(), height)
+            signing_quorum(rival, height)
+        branch = []
+        for _ in range(5 if scenario == "stalled" else 1):
+            tip = miner.generate(1)[0]
+            assert_equal(miner.getblockcount(), height + len(branch))
+            signing_quorum(miner, miner.getblockcount())
+            branch.append(tip)
+            wait_until(lambda: all(n.getbestblockhash() == tip for n in online), timeout=15)
+        assert_equal(miner.getblock(branch[0])["previousblockhash"], parent)
+        assert_equal(branch[0] != other, True)
+        if live == 2:
+            self.require_final(online, tip)
+            assert_equal(rival.getblock(other)["chainlock"], False)
+        else:
+            deadline = time.monotonic() + 15
+            while True:
+                # Five of all six possible signers must remain isolated on every poll.
+                assert_equal(sum(self.nodes[m.idx] in online for m in self.mns), 1)
+                for node in offline:
+                    assert_equal(node.getpeerinfo(), [])
+                    held = other if node is rival and other else parent
+                    assert_equal(node.getbestblockhash(), held)
+                    if held != parent:
+                        assert_equal(node.getblock(held)["chainlock"], False)
+                for node in online:
+                    assert_equal(node.getbestblockhash(), tip)
+                    for h in branch:
+                        assert_equal(node.getblock(h)["chainlock"], False)
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.5)
+
+        recovery = time.monotonic()
+        # Heal the split in stages. Otherwise the third signer could
+        # legitimately see and lock the rival first.
+        split = scenario == "split"
+        returning = [n for n in offline if not split or n is not rival]
+        for n in returning:
+            assert_equal(n.setnetworkactive(True), True)
+        self.wait_for_mn_connections(group[:2] if split else group)
+        for n in returning:
+            self.connect_nodes(n.index, self.controllerPos)
+        if split:
+            wait_until(lambda: all(n.getbestblockhash() == tip for n in returning), timeout=30)
+            assert_equal(rival.getpeerinfo(), [])
+            # A rejoining peer can download a block without receiving a
+            # previously broadcast lock. Wait for the original peers to
+            # lock this height, then let everyone hear the new child's lock.
+            self.require_final(online, tip)
+            assert_equal(rival.getpeerinfo(), [])
+            assert_equal(rival.setnetworkactive(True), True)
+            self.connect_nodes(rival.index, self.controllerPos)
+            self.wait_for_mn_connections(group)
+        child = miner.generate(1)[0]
+        signing_quorum(miner, miner.getblockcount())
+        self.require_final(self.nodes, child)
+        for node in self.nodes:
+            for offset, h in enumerate(branch):
+                assert_equal(node.getblockhash(height + offset), h)
+                assert_equal(node.getblock(h)["chainlock"], True)
+        if other:
+            assert_equal(rival.getblock(other)["chainlock"], False)
+        self.log.info("Finality %s finished in %.3fs, recovery %.3fs", scenario,
+                      time.monotonic() - started, time.monotonic() - recovery)
 
     def wait_for_chainlock_tip_all_nodes(self):
         for node in self.nodes:

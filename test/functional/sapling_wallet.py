@@ -9,6 +9,7 @@ from time import sleep
 
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import (
+    try_rpc,
     assert_equal,
     assert_raises_rpc_error,
     satoshi_round,
@@ -341,8 +342,22 @@ class WalletSaplingTest(PivxTestFramework):
         self.sync_all()
         assert_equal(self.nodes[0].getshieldbalance(saplingAddr0), Decimal('30.9'))  # 20.9 prev balance + 10 received
 
-        self.log.info("All good.")
-
+        # Prove the relay floor does not reject an otherwise valid block.
+        self.sync_all()
+        loose, regular = self.nodes[:2]
+        self.restart_node(0, extra_args=self.extra_args[0] + ["-minrelaytxfee=0.0000001"])
+        assert_equal(loose.getconnectioncount(), 0)
+        assert_equal(loose.getbestblockhash(), regular.getbestblockhash())
+        raw = loose.rawshieldsendmany("from_transparent", [{"address": saplingAddr1, "amount": 1}], 1)
+        ident = loose.sendrawtransaction(raw)
+        assert_equal(ident in loose.getrawmempool(), True)
+        assert_equal(try_rpc(-26, "insufficient fee", regular.sendrawtransaction, raw), True)
+        assert_equal(ident in regular.getrawmempool(), False)
+        mined = loose.generate(1)[0]
+        assert_equal(regular.submitblock(loose.getblock(mined, False)), None)
+        assert_equal(regular.getbestblockhash(), mined)
+        assert_equal(ident in regular.getblock(mined)["tx"], True)
+        self.log.info("Fee rejection and block acceptance confirmed")
 
 if __name__ == '__main__':
     WalletSaplingTest().main()

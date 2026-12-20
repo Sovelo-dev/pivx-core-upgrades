@@ -8,6 +8,7 @@ from decimal import Decimal
 from random import randrange, getrandbits
 import time
 
+from test_framework.authproxy import JSONRPCException
 from test_framework.blocktools import create_block, create_coinbase
 from test_framework.messages import CTxOut, COIN
 from test_framework.test_framework import PivxTestFramework
@@ -262,6 +263,33 @@ class DIP3Test(PivxTestFramework):
         op_rew = {"reward": 10.00, "address": self.nodes[dmn2.idx].getnewaddress()}
         self.log.info("Reactivating the node with a new registration (with operator reward)...")
         dmn2c = create_new_dmn(dmn2.idx, controller, dummy_add, dmn2_keys)
+        # Check both RPCs against the same already funded, otherwise valid inputs.
+        # The original IPv4 registration and service update below are positive controls.
+        self.sync_all()
+        def services(node):
+            return {m["proTxHash"]: m["dmnstate"]["service"] for m in node.listmasternodes()}
+
+        before = services(controller)
+        assert_equal(len(before), 5)
+        port = dmn2c.ipport.rsplit(":", 1)[1]
+        for host in ("[::1]", "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion"):
+            service = host + ":" + port
+            for rpc, args in (
+                    (controller.protx_register_fund, [dummy_add, service, dmn2c.owner,
+                     dmn2c.operator_pk, dmn2c.voting, dmn2c.payee, op_rew["reward"], op_rew["address"]]),
+                    (miner.protx_update_service, [mns[0].proTx, service, "", mns[0].operator_sk])):
+                try:
+                    rpc(*args)
+                except JSONRPCException as error:
+                    assert_equal(error.error["code"], -1)
+                    reason = error.error["message"]
+                    assert_equal("bad-protx-ipaddr" in reason and "bad-protx-ipaddr-port" not in reason, True)
+                else:
+                    raise AssertionError("Unexpected non-IPv4 service acceptance")
+                for node in (controller, miner):
+                    assert_equal(node.getrawmempool(), [])
+                    assert_equal(services(node), before)
+        self.log.info("Both non-IPv4 services rejected at registration and update")
         self.protx_register_fund(miner, controller, dmn2c, dummy_add, op_rew)
         mns.append(dmn2c)
         time.sleep(1)

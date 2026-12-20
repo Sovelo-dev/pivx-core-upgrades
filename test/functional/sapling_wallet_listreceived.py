@@ -5,11 +5,13 @@
 # file COPYING or https://www.opensource.org/licenses/mit-license.php .
 
 from decimal import Decimal
+from pathlib import Path
 
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import (
     assert_equal,
     assert_false,
+    assert_raises,
     assert_raises_rpc_error,
     assert_true,
 )
@@ -202,6 +204,113 @@ class ListReceivedTest (PivxTestFramework):
 
         c = self.nodes[1].getsaplingnotescount(0)
         assert_true(3 == c, "Count of unconfirmed notes should be 3(2 in shield_addr1 + 1 in shield_addr2)")
+
+        self.check_private_receipts()
+
+    def check_private_receipts(self):
+        sender, left, right, observer = self.nodes
+        addresses = [left.getnewshieldaddress(), right.getnewshieldaddress()]
+        sources = [sender.getnewshieldaddress() for _ in range(7)]
+        sender.shieldsendmany("from_transparent", [{"address": a, "amount": 5} for a in sources])
+        self.generate_and_sync(sender.getblockcount() + 1)
+
+        # One independent note per transaction. Compare only deterministic public data.
+        def shape(raw):
+            tx = observer.decoderawtransaction(raw)
+            assert_equal(tx["vin"], [])
+            assert_equal(tx["vout"], [])
+            assert_equal(len(tx["vShieldSpend"]), 1)
+            assert_true(tx["valueBalanceSat"] > 0)
+            return (tx["size"], tx["version"], tx["locktime"], tx["valueBalanceSat"],
+                    len(tx["vShieldSpend"]), len(tx["vShieldOutput"]))
+
+        parent = sender.getbestblockhash()
+        public = []
+        for source, size in zip(sources, (0, 1, 512)):
+            dest = {"address": addresses[0], "amount": 2}
+            if size:
+                dest["memo"] = "x" * size
+            raw = sender.rawshieldsendmany(source, [dest])
+            public.append(shape(raw))
+            ident = sender.sendrawtransaction(raw)
+            self.sync_mempools()
+            note = next(n for n in left.listreceivedbyshieldaddress(addresses[0], 0) if n["txid"] == ident)
+            assert_equal(note["memo"], "78" * size if size else no_memo)
+        assert_equal(public[0], public[1], public[2])
+        assert_equal(public[0][-1], 2)
+        # Spend all five coins, including the explicit fee. Only one output remains.
+        smaller = shape(sender.rawshieldsendmany(sources[3], [{"address": addresses[0],
+                                                               "amount": Decimal("4.95")}], 1, Decimal("0.05")))
+        assert_equal(smaller[-1], 1)
+        assert_equal(public[0][0] - smaller[0], 948)
+        assert_raises(AssertionError, assert_equal, public[0], smaller)
+        assert_equal(sender.getbestblockhash(), parent)
+
+        labels = ["recipient one only", "recipient two only"]
+        outputs = [{"address": addr, "amount": 1, "memo": text} for addr, text in zip(addresses, labels)]
+        payment = sender.shieldsendmany(sources[4], outputs)
+        self.generate_and_sync(sender.getblockcount() + 1)
+
+        def isolated(receipts, index):
+            mine, other = labels[index], labels[1 - index]
+            text = [v.get("memoStr", "") for v in receipts]
+            encoded = [v.get("memo", "").lower() for v in receipts]
+            assert_equal(text.count(mine), 1)
+            assert_equal(encoded.count(mine.encode().hex()), 1)
+            assert_false(any(other in message for message in text))
+            assert_false(any(other.encode().hex() in data for data in encoded))
+            own = receipts[text.index(mine)]
+            assert_equal(own["address"], addresses[index])
+            assert_equal(own["memo"], mine.encode().hex())
+            assert_equal(own["value"], 1)
+
+        sent = sender.viewshieldtransaction(payment)["outputs"]
+        for i, wallet in enumerate((left, right)):
+            received = wallet.viewshieldtransaction(payment)["outputs"]
+            isolated(received, i)
+            other = labels[1 - i]
+            assert_raises(AssertionError, isolated, received + [{"memoStr": other}], i)
+            assert_raises(AssertionError, isolated, received + [{"memo": other.encode().hex()}], i)
+            assert_equal([(v["memoStr"], v["memo"]) for v in sent if v["address"] == addresses[i]],
+                         [(labels[i], labels[i].encode().hex())])
+        self.log.info("Recipient separation and public memo shapes verified")
+
+        # Read completed logs only, restricted to the interval for this payment.
+        for debug in (True, False):
+            if not debug:
+                for i in (0, 1):
+                    self.start_node(i, extra_args=self.extra_args[i] + ["-debug=0"])
+                self.connect_nodes(0, 1)
+                self.connect_nodes(1, 2)
+                self.sync_blocks()
+            paths = [Path(n.datadir) / "regtest" / "debug.log" for n in (sender, left)]
+            offsets = [p.stat().st_size for p in paths]
+            addr = left.getnewshieldaddress()
+            memo = "log-probe-%d-f73e" % debug
+            amount = "1.82467391"
+            txid = sender.shieldsendmany(sources[5 if debug else 6],
+                                         [{"address": addr, "memo": memo, "amount": Decimal(amount)}])
+            self.generate_and_sync(sender.getblockcount() + 1)
+            assert_equal(left.getshieldbalance(addr), Decimal(amount))
+            self.stop_node(0)
+            self.stop_node(1)
+            forbidden = [memo, memo.encode().hex()]
+            if not debug:
+                forbidden += [addr, amount, amount.replace(".", "")]
+
+            def check_log(text):
+                assert_true(txid in text, "Missing transaction marker")
+                assert_false(any(v.lower() in text.lower() for v in forbidden), "Payment detail in log")
+
+            for path, start in zip(paths, offsets):
+                with path.open("rb") as log:
+                    log.seek(start)
+                    body = log.read().decode(errors="replace")
+                check_log(body)
+                for value in forbidden:
+                    assert_raises(AssertionError, check_log, body + value)
+            self.log.info("Two completed wallet logs checked with debug=%s", debug)
+
 
 if __name__ == '__main__':
     ListReceivedTest().main()

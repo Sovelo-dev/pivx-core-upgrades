@@ -200,12 +200,24 @@ class GovernanceReorgTest(PivxTestFramework):
                 self.connect_nodes(self.minerBPos, i)
 
     def create_and_check_superblock(self, node, next_superblock, payee):
+        previous = node.getsupplyinfo(True)
+        assert_equal(previous["updateheight"], next_superblock - 1)
         self.stake_and_ping(self.nodes.index(node), 1, [])
         assert_equal(node.getblockcount(), next_superblock)
         coinstake = node.getrawtransaction(node.getblock(node.getbestblockhash())["tx"][1], True)
         budget_payment_out = coinstake["vout"][-1]
         assert_equal(budget_payment_out["value"], Decimal("300"))
         assert_equal(budget_payment_out["scriptPubKey"]["addresses"][0], payee)
+        # This fixture uses a pre-5.5 superblock with exactly one proposal and no fees.
+        ids = node.getblock(node.getbestblockhash())["tx"]
+        assert_equal(len(ids), 2)
+        returned = sum(v["value"] for ident in ids for v in node.getrawtransaction(ident, True)["vout"])
+        staked = sum(node.getrawtransaction(i["txid"], True)["vout"][i["vout"]]["value"]
+                     for i in coinstake["vin"])
+        current = node.getsupplyinfo(True)
+        assert_equal(current["updateheight"], next_superblock)
+        assert_equal(returned - staked, Decimal(250 + 300),
+                     current["totalsupply"] - previous["totalsupply"])
 
 
 if __name__ == '__main__':
