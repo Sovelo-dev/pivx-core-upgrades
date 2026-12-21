@@ -15,6 +15,7 @@
 #include "evo/deterministicmns.h"
 #include "evo/evodb.h"
 #include "evo/evonotificationinterface.h"
+#include "llmq/quorums_chainlocks.h"
 #include "llmq/quorums_init.h"
 #include "masternode-payments.h"
 #include "masternodeman.h"
@@ -137,7 +138,7 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
         pblocktree.reset(new CBlockTreeDB(1 << 20, true));
         pcoinsdbview.reset(new CCoinsViewDB(1 << 23, true));
         pcoinsTip.reset(new CCoinsViewCache(pcoinsdbview.get()));
-        llmq::InitLLMQSystem(*evoDb, &scheduler, true);
+        llmq::InitLLMQSystem(*evoDb, true);
         if (!LoadGenesisBlock()) {
             throw std::runtime_error("Error initializing block database");
         }
@@ -154,6 +155,9 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
 
 TestingSetup::~TestingSetup()
 {
+        // As in Shutdown(): the ChainLocks thread stops first, while this scheduler still runs the validation
+        // callbacks that its tasks can wait for, and before the chain state it uses is freed below.
+        if (llmq::chainLocksHandler) llmq::chainLocksHandler->Stop();
         scheduler.stop();
         llmq::InterruptLLMQSystem();
         threadGroup.interrupt_all();

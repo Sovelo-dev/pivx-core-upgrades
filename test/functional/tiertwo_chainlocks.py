@@ -117,6 +117,12 @@ class ChainLocksTest(PivxDMNTestFramework):
             samples.append(time.monotonic() - started)
         self.log.info("20 ChainLocks across eight nodes, median %.3fs, worst %.3fs",
                       median(samples), max(samples))
+        # Invalidate 20 locked blocks on one node and wait until the ChainLock restores them.
+        node = self.nodes[self.controllerPos]
+        locked_tip = node.getbestblockhash()
+        node.invalidateblock(node.getblockhash(node.getblockcount() - 19))
+        wait_until(lambda: node.getbestblockhash() == locked_tip, timeout=30)
+        self.log.info("The ChainLock restored 20 invalidated blocks")
         for scenario in ("stalled", "majority", "split"):
             self.partition(miner, scenario)
 

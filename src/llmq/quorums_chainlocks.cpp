@@ -33,13 +33,21 @@ std::string CChainLockSig::ToString() const
     return strprintf("CChainLockSig(nHeight=%d, blockHash=%s)", nHeight, blockHash.ToString());
 }
 
-CChainLocksHandler::CChainLocksHandler(CScheduler* _scheduler) :
-    scheduler(_scheduler)
+CChainLocksHandler::CChainLocksHandler() :
+    scheduler(std::make_unique<CScheduler>())
 {
+    schedulerThread = std::thread(&TraceThread<std::function<void()> >, "chainlocks", std::function<void()>(std::bind(&CScheduler::serviceQueue, scheduler.get())));
 }
 
 CChainLocksHandler::~CChainLocksHandler()
 {
+    StopSchedulerThread();
+}
+
+void CChainLocksHandler::StopSchedulerThread()
+{
+    scheduler->stop();
+    if (schedulerThread.joinable()) schedulerThread.join();
 }
 
 void CChainLocksHandler::Start()
@@ -56,6 +64,8 @@ void CChainLocksHandler::Start()
 void CChainLocksHandler::Stop()
 {
     quorumSigningManager->UnregisterRecoveredSigsListener(this);
+    // Stop() must run before the node's scheduler stops: a running task can wait for the validation callbacks. Queued tasks are dropped.
+    StopSchedulerThread();
 }
 
 bool CChainLocksHandler::AlreadyHave(const CInv& inv)
@@ -207,10 +217,13 @@ void CChainLocksHandler::UpdatedBlockTip(const CBlockIndex* pindexNew)
     }
     tryLockChainTipScheduled = true;
     scheduler->scheduleFromNow([&]() {
+        {
+            // Cleared first: a tip that arrives during the work schedules another run, which the single thread runs after this one.
+            LOCK(cs);
+            tryLockChainTipScheduled = false;
+        }
         EnforceBestChainLock();
         TrySignChainTip();
-        LOCK(cs);
-        tryLockChainTipScheduled = false;
     },
         0);
 }

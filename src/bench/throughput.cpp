@@ -232,7 +232,7 @@ struct LocalChain {
         zerocoinDB.reset(new CZerocoinDB(0, true));
         evoDb.reset(new CEvoDB(cache, true, true));
         deterministicMNManager.reset(new CDeterministicMNManager(*evoDb));
-        llmq::InitLLMQSystem(*evoDb, &queue, true);
+        llmq::InitLLMQSystem(*evoDb, true);
         quorums = true;
         GetMainSignals().RegisterBackgroundSignalScheduler(queue);
         registered = true;

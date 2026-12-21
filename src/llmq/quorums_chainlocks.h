@@ -13,6 +13,8 @@
 #include "chainparams.h"
 
 #include <atomic>
+#include <memory>
+#include <thread>
 
 class CBlockIndex;
 class CScheduler;
@@ -45,7 +47,10 @@ class CChainLocksHandler : public CRecoveredSigsListener
     static const int64_t CLEANUP_SEEN_TIMEOUT = 24 * 60 * 60 * 1000;
 
 private:
-    CScheduler* scheduler;
+    // ChainLock work has its own scheduler thread. It can call ActivateBestChain, which may wait for the
+    // validation callbacks, and those run on the scheduler thread of the node.
+    std::unique_ptr<CScheduler> scheduler;
+    std::thread schedulerThread;
     RecursiveMutex cs;
     bool tryLockChainTipScheduled{false};
 
@@ -64,7 +69,7 @@ private:
     int64_t lastCleanupTime{0};
 
 public:
-    explicit CChainLocksHandler(CScheduler* _scheduler);
+    CChainLocksHandler();
     ~CChainLocksHandler();
     void Start();
     void Stop();
@@ -93,6 +98,7 @@ private:
     void DoInvalidateBlock(const CBlockIndex* pindex, bool activateBestChain);
 
     void Cleanup();
+    void StopSchedulerThread();
 };
 
 extern std::unique_ptr<CChainLocksHandler> chainLocksHandler;

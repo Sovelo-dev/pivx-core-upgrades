@@ -21,7 +21,7 @@ namespace llmq
 CBLSWorker* blsWorker;
 CDBWrapper* llmqDb;
 
-void InitLLMQSystem(CEvoDB& evoDb, CScheduler* scheduler, bool unitTests)
+void InitLLMQSystem(CEvoDB& evoDb, bool unitTests)
 {
     llmqDb = new CDBWrapper(unitTests ? "" : (GetDataDir() / "llmq"), 1 << 20, unitTests, false, CLIENT_VERSION | ADDRV2_FORMAT);
     blsWorker = new CBLSWorker();
@@ -32,7 +32,7 @@ void InitLLMQSystem(CEvoDB& evoDb, CScheduler* scheduler, bool unitTests)
     quorumManager.reset(new CQuorumManager(evoDb, *blsWorker, *quorumDKGSessionManager));
     quorumSigSharesManager.reset(new CSigSharesManager());
     quorumSigningManager.reset(new CSigningManager(*llmqDb, unitTests));
-    chainLocksHandler.reset(new CChainLocksHandler(scheduler));
+    chainLocksHandler.reset(new CChainLocksHandler());
 }
 
 void DestroyLLMQSystem()
@@ -69,6 +69,7 @@ void StartLLMQSystem()
 
 void StopLLMQSystem()
 {
+    // The ChainLocks thread stops first: its work can wait for results from the BLS worker stopped below.
     if (chainLocksHandler) {
         chainLocksHandler->Stop();
     }
