@@ -111,6 +111,57 @@ class SaplingWalletSend(PivxTestFramework):
         assert_equal(len(self.nodes[0].listlockunspent()["shielded"]), 0)
         self.nodes[0].shieldsendmany("from_shield", recipient2)
 
+        self.sync_mempools()
+        self.nodes[2].generate(1)
+        self.sync_all()
+        self.check_fragmentation()
+
+    def check_fragmentation(self):
+        recipient, payer, miner = self.nodes
+        counts = (1, 2, 4)
+        sources = {n: payer.getnewshieldaddress() for n in counts}
+        target = recipient.getnewshieldaddress()
+        total = Decimal("12")
+        payment = Decimal("10")
+        fee = Decimal("0.05")
+
+        # Each source has the same balance. No proper subset of its notes
+        # can cover the payment, so coin selection cannot mask fragmentation.
+        for i in range(max(counts)):
+            outputs = [{"address": sources[n], "amount": total / n} for n in counts if i < n]
+            miner.shieldsendmany("from_transparent", outputs)
+            miner.generate(1)
+            self.sync_all()
+
+        sizes = {}
+        for n in counts:
+            notes = payer.listshieldunspent(1, 9999999, False, [sources[n]])
+            assert_equal(sorted(note["amount"] for note in notes), [total / n] * n)
+            assert all(note["spendable"] for note in notes)
+            raw = payer.rawshieldsendmany(sources[n], [{"address": target, "amount": payment}], 1, fee)
+            tx = payer.decoderawtransaction(raw)
+            assert_equal(tx["vin"], [])
+            assert_equal(tx["vout"], [])
+            assert_equal(len(tx["vShieldSpend"]), n)
+            assert_equal(sorted(x["nullifier"] for x in tx["vShieldSpend"]),
+                         sorted(note["nullifier"] for note in notes))
+            assert_equal(len(tx["vShieldOutput"]), 2)
+            assert_equal(tx["valueBalanceSat"], int(fee * 100000000))
+            sizes[n] = len(bytes.fromhex(raw))
+            assert_equal(tx["size"], sizes[n])
+            assert_equal(payer.sendrawtransaction(raw), tx["txid"])
+            self.sync_mempools()
+            mined = miner.generate(1)[0]
+            self.sync_all()
+            assert tx["txid"] in recipient.getblock(mined)["tx"]
+            assert_equal(recipient.getshieldbalance(target), payment * len(sizes))
+            assert_equal(payer.getshieldbalance(sources[n]), total - payment - fee)
+
+        self.log.info("Shielded payment bytes by spend count %s", sizes)
+        assert_equal(sizes[1], 2365)
+        assert_equal(sizes[2] - sizes[1], 384)
+        assert_equal(sizes[4] - sizes[2], 2 * 384)
+
 
 if __name__ == '__main__':
     SaplingWalletSend().main()
