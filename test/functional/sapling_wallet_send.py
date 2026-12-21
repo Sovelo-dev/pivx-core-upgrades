@@ -115,6 +115,7 @@ class SaplingWalletSend(PivxTestFramework):
         self.nodes[2].generate(1)
         self.sync_all()
         self.check_fragmentation()
+        self.check_batching()
 
     def check_fragmentation(self):
         recipient, payer, miner = self.nodes
@@ -161,6 +162,60 @@ class SaplingWalletSend(PivxTestFramework):
         assert_equal(sizes[1], 2365)
         assert_equal(sizes[2] - sizes[1], 384)
         assert_equal(sizes[4] - sizes[2], 2 * 384)
+
+    def check_batching(self):
+        recipient, payer, miner = self.nodes
+        targets = [recipient.getnewshieldaddress() for _ in range(2)]
+        payments = [{"address": address, "amount": Decimal(value)}
+                    for address, value in zip(targets, ("4", "5"))]
+        # Each alternative starts with 12 in total, with change well above dust.
+        sources = [payer.getnewshieldaddress() for _ in range(3)]
+        amounts = [Decimal("6"), Decimal("6"), Decimal("12")]
+        miner.shieldsendmany("from_transparent", [
+            {"address": source, "amount": amount} for source, amount in zip(sources, amounts)
+        ])
+        miner.generate(1)
+        self.sync_all()
+
+        def spend(source, balance, outputs):
+            notes = payer.listshieldunspent(1, 9999999, False, [source])
+            assert_equal(len(notes), 1)
+            assert_equal(notes[0]["amount"], balance)
+            assert_equal(notes[0]["spendable"], True)
+            before = [recipient.getshieldbalance(address) for address in targets]
+            # Omit the fee for both alternatives so we measure the wallet's choice.
+            raw = payer.rawshieldsendmany(source, outputs)
+            tx = payer.decoderawtransaction(raw)
+            assert_equal(tx["vin"], [])
+            assert_equal(tx["vout"], [])
+            assert_equal([s["nullifier"] for s in tx["vShieldSpend"]], [notes[0]["nullifier"]])
+            assert_equal(len(tx["vShieldOutput"]), len(outputs) + 1)
+            size = len(bytes.fromhex(raw))
+            assert_equal(tx["size"], size)
+            fee = tx["valueBalanceSat"]
+            assert_equal(fee, size * 1000)
+            assert_equal(payer.sendrawtransaction(raw), tx["txid"])
+            self.sync_mempools()
+            block = miner.generate(1)[0]
+            self.sync_all()
+            assert_equal(tx["txid"] in recipient.getblock(block)["tx"], True)
+            sent = {out["address"]: out["amount"] for out in outputs}
+            for address, previous in zip(targets, before):
+                assert_equal(recipient.getshieldbalance(address), previous + sent.get(address, 0))
+            change = balance - sum(sent.values()) - Decimal(fee) / 100000000
+            assert_equal(payer.getshieldbalance(source), change)
+            return size, fee
+
+        first = spend(sources[0], amounts[0], payments[:1])
+        second = spend(sources[1], amounts[1], payments[1:])
+        batch = spend(sources[2], amounts[2], payments)
+        separate = first[0] + second[0]
+        saved_fee = first[1] + second[1] - batch[1]
+        assert_equal((first[0], second[0], batch[0]), (2365, 2365, 3313))
+        assert_equal(separate - batch[0], 1417)
+        assert_equal(saved_fee, 1417000)
+        self.log.info("Separate %d bytes, batched %d bytes, saved %d fee units",
+                      separate, batch[0], saved_fee)
 
 
 if __name__ == '__main__':
