@@ -10,6 +10,9 @@
 #include "config/pivx-config.h"
 #endif
 
+#include <array>
+#include <atomic>
+
 #include <boost/thread.hpp>
 #include <boost/test/unit_test.hpp>
 
@@ -132,29 +135,36 @@ BOOST_AUTO_TEST_CASE(singlethreadedscheduler_ordered)
         threads.create_thread(boost::bind(&CScheduler::serviceQueue, &scheduler));
     }
 
-    // these are not atomic, if SinglethreadedSchedulerClient prevents
-    // parallel execution at the queue level no synchronization should be required here
-    int counter1 = 0;
-    int counter2 = 0;
+    // Record each queue separately. Only the test thread may use the
+    // Boost.Test reporter, even though the two queues run concurrently.
+    struct ExecutionOrder {
+        std::array<int, 100> observed{};
+        std::atomic<size_t> count{0};
 
-    // just simply count up on each queue - if execution is properly ordered then
-    // the callbacks should run in exactly the order in which they were enqueued
+        void Record(int id)
+        {
+            // Keep distinct slots even if callbacks unexpectedly overlap.
+            const size_t slot = count.fetch_add(1, std::memory_order_relaxed);
+            if (slot < observed.size()) observed[slot] = id;
+        }
+    };
+    ExecutionOrder first;
+    ExecutionOrder second;
     for (int i = 0; i < 100; ++i) {
-        queue1.AddToProcessQueue([i, &counter1]() {
-            BOOST_CHECK_EQUAL(i, counter1++);
-        });
-
-        queue2.AddToProcessQueue([i, &counter2]() {
-            BOOST_CHECK_EQUAL(i, counter2++);
-        });
+        queue1.AddToProcessQueue([i, &first]() { first.Record(i); });
+        queue2.AddToProcessQueue([i, &second]() { second.Record(i); });
     }
 
     // finish up
     scheduler.stop(true);
     threads.join_all();
 
-    BOOST_CHECK_EQUAL(counter1, 100);
-    BOOST_CHECK_EQUAL(counter2, 100);
+    BOOST_REQUIRE_EQUAL(first.count.load(), first.observed.size());
+    BOOST_REQUIRE_EQUAL(second.count.load(), second.observed.size());
+    for (int i = 0; i < 100; ++i) {
+        BOOST_CHECK_EQUAL(first.observed[i], i);
+        BOOST_CHECK_EQUAL(second.observed[i], i);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
