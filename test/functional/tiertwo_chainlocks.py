@@ -80,6 +80,7 @@ class ChainLocksTest(PivxDMNTestFramework):
         self.connect_nodes(0, 1)
         self.nodes[1].generate(1)
         self.wait_for_chainlock(self.nodes[0], self.nodes[1].getbestblockhash())
+        self.wait_for_same_tip()
         assert self.nodes[0].getblock(self.nodes[0].getbestblockhash())["previousblockhash"] == good_tip
         assert self.nodes[1].getblock(self.nodes[1].getbestblockhash())["previousblockhash"] == good_tip
 
@@ -103,6 +104,7 @@ class ChainLocksTest(PivxDMNTestFramework):
         assert self.nodes[0].getbestblockhash() != good_tip
         self.nodes[1].generate(1)
         self.wait_for_chainlock(self.nodes[0], self.nodes[1].getbestblockhash())
+        self.wait_for_same_tip()
         assert self.nodes[0].getbestblockhash() == self.nodes[1].getbestblockhash()
 
         self.sync_blocks()
@@ -197,6 +199,12 @@ class ChainLocksTest(PivxDMNTestFramework):
         # legitimately see and lock the rival first.
         split = scenario == "split"
         returning = [n for n in offline if not split or n is not rival]
+        if split:
+            # The second signer returns first, alone. A signer sends its signature
+            # share to each member only once, so its link to the first signer must
+            # be up before it can see the contested block.
+            assert_equal(self.nodes[group[1].idx].setnetworkactive(True), True)
+            self.wait_for_mn_connections(group[:2])
         for n in returning:
             assert_equal(n.setnetworkactive(True), True)
         self.wait_for_mn_connections(group[:2] if split else group)
@@ -224,6 +232,10 @@ class ChainLocksTest(PivxDMNTestFramework):
             assert_equal(rival.getblock(other)["chainlock"], False)
         self.log.info("Finality %s finished in %.3fs, recovery %.3fs", scenario,
                       time.monotonic() - started, time.monotonic() - recovery)
+
+    def wait_for_same_tip(self):
+        # getblock shows a ChainLock before the node has switched to the locked chain.
+        wait_until(lambda: self.nodes[0].getbestblockhash() == self.nodes[1].getbestblockhash(), timeout=30)
 
     def wait_for_chainlock_tip_all_nodes(self):
         for node in self.nodes:
