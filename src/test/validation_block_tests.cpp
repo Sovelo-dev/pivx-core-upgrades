@@ -161,4 +161,64 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
     BOOST_CHECK_EQUAL(sub.m_expected_tip, WITH_LOCK(cs_main, return chainActive.Tip()->GetBlockHash()));
 }
 
+/**
+ * Invalidates one block of a chain while ActivateBestChain() is still connecting later blocks of it. The
+ * callback runs on the scheduler thread, so it can take cs_main between two steps, as an RPC thread can.
+ */
+struct InvalidateDuringActivation : public CValidationInterface {
+    const uint256 m_trigger;
+    const uint256 m_invalidate;
+    // Checked by the test thread after the queue has drained: only that thread may use Boost.Test.
+    bool m_invalidated{false};
+
+    InvalidateDuringActivation(const uint256& trigger, const uint256& invalidate) : m_trigger(trigger), m_invalidate(invalidate) {}
+
+    void BlockConnected(const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex)
+    {
+        if (m_invalidated || block->GetHash() != m_trigger) return;
+        LOCK(cs_main);
+        CValidationState state;
+        m_invalidated = InvalidateBlock(state, Params(), mapBlockIndex.at(m_invalidate));
+    }
+};
+
+BOOST_AUTO_TEST_CASE(invalidateblock_during_activation)
+{
+    BOOST_REQUIRE(ProcessNewBlock(std::make_shared<CBlock>(Params().GenesisBlock()), nullptr));
+
+    // Connect a chain of 40 blocks; blocks[i] has height i + 1.
+    std::vector<std::shared_ptr<const CBlock>> blocks;
+    for (int height = 1; height <= 40; ++height) {
+        blocks.emplace_back(GoodBlock(blocks.empty() ? Params().GenesisBlock().GetHash() : blocks.back()->GetHash(), height));
+        BOOST_REQUIRE(ProcessNewBlock(blocks.back(), nullptr));
+    }
+    BOOST_REQUIRE_EQUAL(WITH_LOCK(cs_main, return chainActive.Height()), 40);
+
+    // Go back to the genesis block, with the whole chain as the best candidate again.
+    {
+        LOCK(cs_main);
+        CValidationState state;
+        CBlockIndex* first = mapBlockIndex.at(blocks[0]->GetHash());
+        BOOST_REQUIRE(InvalidateBlock(state, Params(), first));
+        BOOST_REQUIRE(ReconsiderBlock(state, first));
+        BOOST_REQUIRE_EQUAL(chainActive.Height(), 0);
+    }
+    SyncWithValidationInterfaceQueue();
+
+    // ActivateBestChain() connects one block per step and waits for the callbacks when more than 10 are
+    // pending. So the callback for height 20 always runs before height 40, while the end of the chain is
+    // still the target. The chain must then stop below the invalid block.
+    InvalidateDuringActivation sub(blocks[19]->GetHash(), blocks[9]->GetHash());
+    RegisterValidationInterface(&sub);
+    CValidationState state;
+    BOOST_CHECK(ActivateBestChain(state));
+    SyncWithValidationInterfaceQueue();
+    UnregisterValidationInterface(&sub);
+
+    BOOST_CHECK(sub.m_invalidated);
+    LOCK(cs_main);
+    BOOST_CHECK_EQUAL(chainActive.Height(), 9);
+    BOOST_CHECK_EQUAL(chainActive.Tip()->GetBlockHash(), blocks[8]->GetHash());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

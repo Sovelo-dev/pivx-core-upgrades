@@ -156,6 +156,12 @@ std::set<CBlockIndex*, CBlockIndexWorkComparator> setBlockIndexCandidates;
  */
 Mutex m_cs_chainstate;
 
+/**
+ * Number of InvalidateBlock() calls. ActivateBestChain() releases cs_main between its steps and compares
+ * this count to notice that the chain it is connecting may have become invalid in the meantime.
+ */
+static uint64_t nInvalidations GUARDED_BY(cs_main) = 0;
+
 /** All pairs A->B, where A (or one if its ancestors) misses transactions, but B has transactions. */
 std::multimap<CBlockIndex*, CBlockIndex*> mapBlocksUnlinked;
 
@@ -2293,6 +2299,7 @@ bool ActivateBestChain(CValidationState& state, std::shared_ptr<const CBlock> pb
 
     CBlockIndex* pindexNewTip = nullptr;
     CBlockIndex* pindexMostWork = nullptr;
+    uint64_t nInvalidationsSeen = 0;
     do {
         boost::this_thread::interruption_point();
 
@@ -2306,6 +2313,12 @@ bool ActivateBestChain(CValidationState& state, std::shared_ptr<const CBlock> pb
         {
             LOCK(cs_main);
             LOCK(mempool.cs); // Lock transaction pool for at least as long as it takes for connectTrace to be consumed
+            if (nInvalidationsSeen != nInvalidations) {
+                // InvalidateBlock() ran since the last step. Choose the best chain again: pindexMostWork may
+                // now descend from an invalid block, and connecting it could leave setBlockIndexCandidates empty.
+                nInvalidationsSeen = nInvalidations;
+                pindexMostWork = nullptr;
+            }
             CBlockIndex* starting_tip = chainActive.Tip();
             bool blocks_connected = false;
             do {
@@ -2376,6 +2389,7 @@ bool ActivateBestChain(CValidationState& state, std::shared_ptr<const CBlock> pb
 bool InvalidateBlock(CValidationState& state, const CChainParams& chainparams, CBlockIndex* pindex)
 {
     AssertLockHeld(cs_main);
+    ++nInvalidations;
     // Mark the block itself as invalid.
     pindex->nStatus |= BLOCK_FAILED_VALID;
     setDirtyBlockIndex.insert(pindex);
