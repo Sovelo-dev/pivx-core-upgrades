@@ -116,6 +116,44 @@ class SaplingWalletSend(PivxTestFramework):
         self.sync_all()
         self.check_fragmentation()
         self.check_batching()
+        self.check_withdrawal_change()
+
+    def check_withdrawal_change(self):
+        recipient, sender, miner = self.nodes
+        source = sender.getnewshieldaddress()
+        address = recipient.getnewaddress()
+        deposit = Decimal("17")
+        payment = Decimal("6")
+        fee = Decimal("0.05")
+        change = deposit - payment - fee
+
+        funding = miner.shieldsendmany("from_transparent", [{"address": source, "amount": deposit}])
+        miner.generate(1)
+        self.sync_all()
+        notes = sender.listshieldunspent(1, 9999999, False, [source])
+        assert_equal([(n["txid"], n["amount"], n["spendable"]) for n in notes],
+                     [(funding, deposit, True)])
+        txid = sender.shieldsendmany(source, [{"address": address, "amount": payment}], 1, fee)
+        self.sync_mempools()
+        block = miner.generate(1)[0]
+        self.sync_all()
+        tx = recipient.getrawtransaction(txid, True)
+        assert_equal(tx["blockhash"], block)
+        assert_equal(tx["vin"], [])
+        assert_equal([s["nullifier"] for s in tx["vShieldSpend"]], [notes[0]["nullifier"]])
+        assert_equal(len(tx["vShieldOutput"]), 1)
+        assert_equal(tx["valueBalanceSat"], int((payment + fee) * 100000000))
+        assert_equal([(v["scriptPubKey"]["addresses"], v["value"]) for v in tx["vout"]],
+                     [([address], payment)])
+        assert_equal(recipient.getreceivedbyaddress(address, 1), payment)
+
+        # Other notes in any of the wallets must not satisfy the change check.
+        for wallet in self.nodes:
+            outputs = [n for n in wallet.listshieldunspent(1, 9999999, True)
+                       if n["txid"] == txid]
+            actual = [(n["address"], n["amount"], n["spendable"]) for n in outputs]
+            assert_equal(actual, [(source, change, True)] if wallet is sender else [])
+        self.log.info("Confirmed withdrawal %s and sender-only change %s", payment, change)
 
     def check_fragmentation(self):
         recipient, payer, miner = self.nodes
