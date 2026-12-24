@@ -3,7 +3,9 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "ctpl_stl.h"
 #include "random.h"
+#include "util/threadnames.h"
 #include "scheduler.h"
 #include "utiltime.h"
 #if defined(HAVE_CONFIG_H)
@@ -103,6 +105,29 @@ BOOST_AUTO_TEST_CASE(manythreads)
         counterSum += counter[i];
     }
     BOOST_CHECK_EQUAL(counterSum, 200);
+}
+
+BOOST_AUTO_TEST_CASE(rename_pool_then_stop)
+{
+    for (const int workers : {0, 1, 4}) {
+        ctpl::thread_pool pool(workers);
+        RenameThreadPool(pool, "scheduler-test");
+        std::vector<std::future<bool>> checks;
+        for (int i = 0; i < workers; ++i) {
+            checks.push_back(pool.push([](int id) {
+#ifdef HAVE_THREAD_LOCAL
+                return util::ThreadGetInternalName() == "scheduler-test-" + std::to_string(id);
+#else
+                return true;
+#endif
+            }));
+        }
+        pool.stop(true);
+        for (auto& check : checks) {
+            BOOST_CHECK(check.get());
+        }
+        BOOST_CHECK_EQUAL(pool.size(), 0);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(singlethreadedscheduler_pending_includes_running)
