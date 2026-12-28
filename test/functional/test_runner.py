@@ -150,6 +150,8 @@ BASE_SCRIPTS= [
     'rpc_named_arguments.py',                   # ~ 45 sec
     'interface_rpc.py',
     'feature_help.py',                          # ~ 30 sec
+    'feature_release_heights.py',
+    'feature_release_heights_chain.py',
     'feature_shutdown.py',
 
     # Don't append tests at the end to avoid merge conflicts

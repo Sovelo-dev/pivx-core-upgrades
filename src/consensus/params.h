@@ -39,6 +39,14 @@ enum UpgradeIndex : uint32_t {
     UPGRADE_V5_5,
     UPGRADE_V5_6,
     UPGRADE_V6_0,
+    UPGRADE_EASIER_WINS,
+    UPGRADE_SPLIT_PAY,
+    UPGRADE_EMISSION,
+    UPGRADE_MN_ADDRESSES,
+    UPGRADE_SHIELD_V2,
+    UPGRADE_POOL_STAKES,
+    UPGRADE_PAY_SCALE,
+    UPGRADE_STAKE_EXIT,
     UPGRADE_TESTDUMMY,
     // NOTE: Also add new upgrades to NetworkUpgradeInfo in upgrades.cpp
     MAX_NETWORK_UPGRADES
@@ -48,12 +56,12 @@ struct NetworkUpgrade {
     /**
      * The first protocol version which will understand the new consensus rules
      */
-    int nProtocolVersion;
+    int nProtocolVersion{0};
 
     /**
      * Height of the first block for which the new consensus rules will be active
      */
-    int nActivationHeight;
+    int nActivationHeight{NO_ACTIVATION_HEIGHT};
 
     /**
      * Special value for nActivationHeight indicating that the upgrade is always active.

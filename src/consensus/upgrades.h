@@ -24,6 +24,9 @@ struct NUInfo {
 
 extern const struct NUInfo NetworkUpgradeInfo[];
 
+/** Check release dependencies and name the first conflicting pair on failure. */
+bool CheckUpgradeOrder(const Consensus::Params& params, std::string& strReason);
+
 /**
  * Checks the state of a given network upgrade based on block height.
  * Caller must check that the height is >= 0 (and handle unknown heights).

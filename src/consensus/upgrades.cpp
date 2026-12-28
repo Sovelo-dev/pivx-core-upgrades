@@ -74,10 +74,68 @@ const struct NUInfo NetworkUpgradeInfo[Consensus::MAX_NETWORK_UPGRADES] = {
                 /*.strInfo =*/ "Deterministic Masternodes",
         },
         {
+                /*.strName =*/ "Easier_wins",
+                /*.strInfo =*/ "Easier staking wins",
+        },
+        {
+                /*.strName =*/ "Split_pay",
+                /*.strInfo =*/ "Split payments",
+        },
+        {
+                /*.strName =*/ "Emission_cut",
+                /*.strInfo =*/ "Reduced emission",
+        },
+        {
+                /*.strName =*/ "Mn_addresses",
+                /*.strInfo =*/ "Masternode addresses",
+        },
+        {
+                /*.strName =*/ "Shield_v2",
+                /*.strInfo =*/ "Shield version 2",
+        },
+        {
+                /*.strName =*/ "Pool_stakes",
+                /*.strInfo =*/ "Pool staking",
+        },
+        {
+                /*.strName =*/ "Pay_scale",
+                /*.strInfo =*/ "Payment scale",
+        },
+        {
+                /*.strName =*/ "Stake_exit",
+                /*.strInfo =*/ "Stake exit",
+        },
+        {
                 /*.strName =*/ "Test_dummy",
                 /*.strInfo =*/ "Test dummy info",
         },
 };
+
+bool CheckUpgradeOrder(const Consensus::Params& params, std::string& strReason)
+{
+    using namespace Consensus;
+    strReason.clear();
+    const auto inOrder = [&](UpgradeIndex first, UpgradeIndex second, bool strict = false) {
+        const int start = params.vUpgrades[first].nActivationHeight;
+        const int dependent = params.vUpgrades[second].nActivationHeight;
+        if (dependent == NetworkUpgrade::NO_ACTIVATION_HEIGHT) return true;
+        if (start != NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+            (strict ? start < dependent : start <= dependent)) return true;
+
+        strReason = NetworkUpgradeInfo[first].strName +
+                    (strict ? " must start before " : " must start at or before ") +
+                    NetworkUpgradeInfo[second].strName;
+        return false;
+    };
+
+    return inOrder(UPGRADE_EASIER_WINS, UPGRADE_EMISSION) &&
+           inOrder(UPGRADE_EASIER_WINS, UPGRADE_POOL_STAKES) &&
+           inOrder(UPGRADE_SPLIT_PAY, UPGRADE_POOL_STAKES) &&
+           inOrder(UPGRADE_POOL_STAKES, UPGRADE_PAY_SCALE) &&
+           inOrder(UPGRADE_POOL_STAKES, UPGRADE_STAKE_EXIT, true) &&
+           inOrder(UPGRADE_V5_0, UPGRADE_POOL_STAKES) &&
+           inOrder(UPGRADE_V5_0, UPGRADE_SHIELD_V2);
+}
 
 UpgradeState NetworkUpgradeState(
         int nHeight,

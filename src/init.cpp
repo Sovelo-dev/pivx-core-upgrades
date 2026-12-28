@@ -928,7 +928,8 @@ bool InitNUParams()
                 return UIError(strprintf(_("Network upgrade parameters malformed, expecting %s"), "hexBranchId:activationHeight"));
             }
             int nActivationHeight;
-            if (!ParseInt32(vDeploymentParams[1], &nActivationHeight)) {
+            if (!ParseInt32(vDeploymentParams[1], &nActivationHeight) ||
+                nActivationHeight < Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
                 return UIError(strprintf(_("Invalid activation height (%s)"), vDeploymentParams[1]));
             }
             bool found = false;
@@ -945,6 +946,10 @@ bool InitNUParams()
                 return UIError(strprintf(_("Invalid network upgrade (%s)"), vDeploymentParams[0]));
             }
         }
+    }
+    std::string strReason;
+    if (!CheckUpgradeOrder(Params().GetConsensus(), strReason)) {
+        return UIError("bad-release-heights: " + strReason);
     }
     return true;
 }
