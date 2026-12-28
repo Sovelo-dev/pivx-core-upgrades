@@ -26,6 +26,7 @@ import signal
 import sys
 import subprocess
 import tempfile
+import threading
 import re
 
 
@@ -54,6 +55,7 @@ TEST_EXIT_PASSED = 0
 TEST_EXIT_SKIPPED = 77
 
 BASE_SCRIPTS= [
+    'feature_runner_cache.py',
     # Scripts that are run by the travis build process.
 
     # Longest test should go first, to favor running tests in parallel
@@ -446,28 +448,30 @@ def run_tests(test_list, src_dir, build_dir, exeext, tmpdir, jobs=1, enable_cove
 
     if len(test_list) > 1 and jobs > 1:
         # Populate cache
-        # Send a ping message every 5 minutes to not get stalled on Travis.
-        import threading
-        pingTime = 5 * 60
-        stopTimer = False
+        # Print a line at once and then every 5 minutes, so that a slow cache
+        # creation does not look stalled. The event ends the wait immediately.
+        ping_interval = 5 * 60
+        cache_done = threading.Event()
 
-        def pingTravis():
-            if stopTimer:
-                return
-            print("- Creating cache in progress...")
-            sys.stdout.flush()
-            threading.Timer(pingTime, pingTravis).start()
+        def ping_cache_progress():
+            while not cache_done.wait(ping_interval):
+                print("- Creating cache in progress...", flush=True)
 
-        if keep_cache == "rewrite":
-            pingTravis()
+        ping_thread = None
         if keep_cache != "skip":
             try:
+                if keep_cache == "rewrite":
+                    print("- Creating cache in progress...", flush=True)
+                    ping_thread = threading.Thread(target=ping_cache_progress, daemon=True)
+                    ping_thread.start()
                 subprocess.check_output([tests_dir + 'create_cache.py'] + flags + ["--tmpdir=%s/cache" % tmpdir])
             except subprocess.CalledProcessError as e:
                 sys.stdout.buffer.write(e.output)
                 raise
             finally:
-                stopTimer = True
+                cache_done.set()
+                if ping_thread is not None:
+                    ping_thread.join()
 
     #Run Tests
     job_queue = TestHandler(jobs, tests_dir, tmpdir, test_list, flags)
