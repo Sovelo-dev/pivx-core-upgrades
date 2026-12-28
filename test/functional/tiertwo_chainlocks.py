@@ -5,14 +5,59 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 from test_framework.test_framework import PivxDMNTestFramework
-from test_framework.util import assert_equal, wait_until
-from test_framework.messages import hash256, ser_string
+from test_framework.util import assert_equal, assert_raises_rpc_error, wait_until
+from test_framework.messages import CInv, hash256, msg_generic, msg_getdata, ser_string, ser_uint256
+from test_framework.mininode import MESSAGEMAP, P2PInterface, mininode_lock
 from statistics import median
 import time
 
 '''
 Check quorum based Chainlocks
 '''
+
+MSG_CLSIG = 23
+LLMQS_PROTO_VERSION = 70928
+
+
+class msg_clsig:
+    __slots__ = ("height", "block_hash", "sig")
+    command = b"clsig"
+
+    def deserialize(self, f):
+        self.height = int.from_bytes(f.read(4), "little", signed=True)
+        self.block_hash = f.read(32)[::-1].hex()
+        self.sig = f.read()
+
+    def __repr__(self):
+        return "msg_clsig(height=%d block=%s)" % (self.height, self.block_hash)
+
+
+class LockPeer(P2PInterface):
+    """Collects the ChainLocks that a node announces, and can send false ones."""
+    def __init__(self):
+        super().__init__()
+        self.locks = {}
+
+    def peer_connect(self, *args, **kwargs):
+        create_conn = super().peer_connect(*args, **kwargs)
+        self.on_connection_send_msg.nVersion = LLMQS_PROTO_VERSION
+        return create_conn
+
+    def on_inv(self, message):
+        want = [i for i in message.inv if i.type == MSG_CLSIG]
+        if want:
+            self.send_message(msg_getdata(want))
+
+    def on_clsig(self, message):
+        self.locks[message.block_hash] = message
+
+    def wait_for_lock(self, block_hash):
+        wait_until(lambda: block_hash in self.locks, timeout=30, lock=mininode_lock)
+        return self.locks[block_hash]
+
+    def send_lock(self, height, block_hash, sig):
+        data = height.to_bytes(4, "little", signed=True) + ser_uint256(int(block_hash, 16)) + sig
+        self.send_and_ping(msg_generic(b"clsig", data))
 
 
 class ChainLocksTest(PivxDMNTestFramework):
@@ -125,6 +170,144 @@ class ChainLocksTest(PivxDMNTestFramework):
         self.log.info("The ChainLock restored 20 invalidated blocks")
         for scenario in ("stalled", "majority", "split"):
             self.partition(miner, scenario)
+        self.check_missed_chainlocks(miner, self.nodes[self.controllerPos])
+        self.check_false_chainlocks(miner, self.nodes[self.controllerPos])
+
+    def check_false_chainlocks(self, observer, peer):
+        # A restarted node on a branch of its own gets false, old and real locks.
+        MESSAGEMAP[b"clsig"] = msg_clsig
+        for number in range(MSG_CLSIG + 1):
+            CInv.typemap.setdefault(number, "TYPE_%d" % number)
+
+        # Collect two real locks.
+        spy = peer.add_p2p_connection(LockPeer())
+        locks = []
+        for _ in range(2):
+            block, = peer.generate(1)
+            self.require_final(self.nodes, block)
+            locks.append(spy.wait_for_lock(block))
+        old, last = locks
+        fork_height = last.height
+        assert_equal(peer.getblockcount(), fork_height)
+        assert_equal(len(last.sig), 96)
+
+        # The restarted node mines three blocks alone, the others lock two.
+        self.restart_node(observer.index)
+        assert_equal(observer.getconnectioncount(), 0)
+        own = observer.generate(3)
+        missed = []
+        for _ in range(2):
+            missed += peer.generate(1)
+            self.require_final(self.nodes[1:], missed[-1])
+        real = spy.wait_for_lock(missed[0])
+        assert_equal(real.height, fork_height + 1)
+
+        liar = observer.add_p2p_connection(LockPeer())
+        false_locks = [
+            (fork_height + 1, own[0], real.sig),           # signature of the rival block
+            (fork_height + 1, own[0], bytes(96)),          # empty signature
+            (fork_height + 2, last.block_hash, last.sig),  # real block, wrong height
+            (fork_height + 3, own[-1], last.sig),          # own tip, old signature
+        ]
+        for count, false_lock in enumerate(false_locks, 1):
+            with observer.assert_debug_log(["invalid CLSIG"]):
+                liar.send_lock(*false_lock)
+            assert_raises_rpc_error(-32603, "Unable to find any chainlock", observer.getbestchainlock)
+            assert_equal(observer.getbestblockhash(), own[-1])
+            assert_equal(observer.getpeerinfo()[0]["banscore"], 10 * count)
+
+        # A real lock counts, and an older one does not replace it.
+        for lock in (last, old):
+            liar.send_lock(lock.height, lock.block_hash, lock.sig)
+            assert_equal(observer.getbestchainlock()["blockhash"], last.block_hash)
+        assert_equal(observer.getblockheader(last.block_hash)["chainlock"], True)
+        assert_equal(observer.getblockheader(own[0])["chainlock"], False)
+        assert_equal(observer.getbestblockhash(), own[-1])
+        observer.disconnect_p2ps()
+        self.log.info("The restarted node refused 4 false ChainLocks")
+
+        # The next lock must win against an own branch of the same length.
+        self.connect_nodes(observer.index, peer.index)
+        assert_equal(observer.getbestblockhash(), own[-1])
+        assert_equal(peer.getbestblockhash(), missed[-1])
+        child, = peer.generate(1)
+        assert_equal(peer.getblockcount(), fork_height + len(own))
+        self.require_final(self.nodes, child)
+        for node in self.nodes:
+            for offset, block in enumerate(missed + [child], 1):
+                assert_equal(node.getblockhash(fork_height + offset), block)
+                assert_equal(node.getblockheader(block)["chainlock"], True)
+        for block in own:
+            assert_equal(observer.getblockheader(block)["chainlock"], False)
+        self.log.info("The next ChainLock replaced 3 own blocks of the restarted node")
+
+    def check_missed_chainlocks(self, observer, peer):
+        # Restart a non-signer with the locked tip already on disk.
+        tip = peer.getbestblockhash()
+        self.require_final([observer, peer], tip)
+        self.restart_node(observer.index)
+        assert_equal(observer.getbestblockhash(), tip)
+        assert_raises_rpc_error(-32603, "Unable to find any chainlock", observer.getbestchainlock)
+        previous = self.check_lock_after_connect(observer, peer, tip)
+
+        # Keep the previous lock in memory but miss the next announcement.
+        try:
+            assert_equal(observer.setnetworkactive(False), False)
+            wait_until(lambda: observer.getconnectioncount() == 0)
+            missed, = peer.generate(1)
+            self.require_final([node for node in self.nodes if node is not observer], missed)
+            assert_equal(observer.getconnectioncount(), 0)
+            assert_equal(observer.getbestblockhash(), previous)
+            assert_equal(peer.getblockheader(missed)["previousblockhash"], previous)
+        finally:
+            assert_equal(observer.setnetworkactive(True), True)
+        self.check_lock_after_connect(observer, peer, missed, previous)
+
+    def check_lock_after_connect(self, observer, peer, tip, previous=None):
+        observer_version = observer.getnetworkinfo()["subversion"]
+        wait_until(lambda: all(p["subver"] != observer_version for p in peer.getpeerinfo()))
+        self.connect_nodes(observer.index, peer.index)
+        wait_until(lambda: observer.getbestblockhash() == tip)
+        spork = "SPORK_23_CHAINLOCKS_ENFORCEMENT"
+        wait_until(lambda: observer.spork("active")[spork])
+
+        # Track the same connection at both ends. A disconnect could otherwise
+        # explain why the observer still lacks the lock.
+        links = []
+        for node, remote, inbound in [(observer, peer, False), (peer, observer, True)]:
+            version = remote.getnetworkinfo()["subversion"]
+            ids = [p["id"] for p in node.getpeerinfo()
+                   if p["subver"] == version and p["inbound"] == inbound]
+            assert_equal(len(ids), 1)
+            links.append((node, ids[0]))
+
+        deadline = time.monotonic() + 10
+        while True:
+            final_poll = time.monotonic() >= deadline
+            for node, peer_id in links:
+                assert_equal(node.getnetworkinfo()["networkactive"], True)
+                assert peer_id in [p["id"] for p in node.getpeerinfo()], f"Node {node.index} lost peer {peer_id}"
+                assert_equal(node.getbestblockhash(), tip)
+            assert_equal(peer.getbestchainlock()["blockhash"], tip)
+            assert_equal(peer.getblockheader(tip)["chainlock"], True)
+            assert_equal(observer.spork("active")[spork], True)
+            assert_equal(observer.getblockheader(tip)["chainlock"], False)
+            if previous is None:
+                assert_raises_rpc_error(-32603, "Unable to find any chainlock", observer.getbestchainlock)
+            else:
+                assert_equal(observer.getbestchainlock()["blockhash"], previous)
+                assert_equal(observer.getblockheader(previous)["chainlock"], True)
+            if final_poll:
+                break
+            time.sleep(0.5)
+
+        # The new lock must cover the exact block the observer had left unlocked.
+        successor, = peer.generate(1)
+        self.require_final(self.nodes, successor)
+        for node in self.nodes:
+            assert_equal(node.getblockheader(successor)["previousblockhash"], tip)
+            assert_equal(node.getblockheader(tip)["chainlock"], True)
+        return successor
 
     @staticmethod
     def require_final(nodes, target):
