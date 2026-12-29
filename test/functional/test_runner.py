@@ -196,6 +196,7 @@ SAPLING_SCRIPTS = [
     'sapling_mempool.py',                       # ~ 98 sec
     'sapling_wallet_persistence.py',            # ~ 90 sec
     'sapling_changeaddresses.py',               # ~ 66 sec
+    'sapling_supply_review.py',                 # ~ 70 sec
     'sapling_supply.py',                        # ~ 58 sec
     'sapling_malleable_sigs.py',                # ~ 44 sec
 ]
@@ -246,6 +247,7 @@ LEGACY_SKIP_TESTS = [
     'wallet_hd.py',         # no HD tests for pre-HD wallets
     'wallet_upgrade.py',    # can't upgrade to pre-HD wallet
     'sapling_supply.py',
+    'sapling_supply_review.py',
     'sapling_wallet_persistence.py',
     'sapling_wallet_send.py',
     'sapling_wallet.py',
