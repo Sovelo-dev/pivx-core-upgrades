@@ -71,6 +71,7 @@ class CCoinsViewDB : public CCoinsView
 {
 protected:
     CDBWrapper db;
+    void BatchWritePool(PoolCache& pool, CDBBatch& batch);
 
 public:
     explicit CCoinsViewDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
@@ -87,12 +88,17 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    ShieldedCache& sapling) override;
+                    ShieldedCache& sapling,
+                    PoolCache& pool) override;
 
     // Sapling, the implementation of the following functions can be found in sapling_txdb.cpp.
     bool GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const override;
     bool GetNullifier(const uint256 &nf) const override;
     uint256 GetBestAnchor() const override;
+
+    bool GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const override;
+    bool GetPoolMark(const uint256& mark) const override;
+    uint256 GetBestPoolRoot() const override;
     bool BatchWriteSapling(ShieldedCache& sapling, CDBBatch& batch);
 };
 

@@ -181,6 +181,26 @@ struct ShieldedCache
     CNullifiersMap mapNullifiers;
 };
 
+struct PoolTreeEntry
+{
+    bool entered{false};
+    std::vector<unsigned char> vchTree;
+    unsigned char flags{0};
+
+    enum Flags { DIRTY = 1 };
+};
+
+struct PoolCache
+{
+    static constexpr size_t MAX_TREE_SIZE = 4096;
+    uint256 hashBestRoot;
+    bool known{false}; // A known null root explicitly clears the parent's root.
+    std::unordered_map<uint256, PoolTreeEntry, SaltedIdHasher> mapTrees;
+    CNullifiersMap mapMarks;
+
+    bool ValidTreeSizes() const;
+};
+
 typedef std::unordered_map<COutPoint, CCoinsCacheEntry, SaltedOutpointHasher> CCoinsMap;
 
 /** Cursor for iterating over CoinsView state */
@@ -227,7 +247,8 @@ public:
     //! The coin and shielded maps may be consumed.
     virtual bool BatchWrite(CCoinsMap& mapCoins,
                             const uint256& hashBlock,
-                            ShieldedCache& sapling);
+                            ShieldedCache& sapling,
+                            PoolCache& pool);
 
     //! Get a cursor to iterate over the whole state
     virtual CCoinsViewCursor* Cursor() const;
@@ -247,6 +268,10 @@ public:
 
     //! Get the current "tip" or the latest anchored tree root in the chain
     virtual uint256 GetBestAnchor() const;
+
+    virtual bool GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const;
+    virtual bool GetPoolMark(const uint256& mark) const;
+    virtual uint256 GetBestPoolRoot() const;
 };
 
 
@@ -268,12 +293,17 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    ShieldedCache& sapling) override;
+                    ShieldedCache& sapling,
+                    PoolCache& pool) override;
 
     // Sapling
     bool GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const override;
     bool GetNullifier(const uint256 &nullifier) const override;
     uint256 GetBestAnchor() const override;
+
+    bool GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const override;
+    bool GetPoolMark(const uint256& mark) const override;
+    uint256 GetBestPoolRoot() const override;
 };
 
 
@@ -293,6 +323,7 @@ protected:
     mutable CCoinsMap cacheCoins;
 
     mutable ShieldedCache saplingCache;
+    mutable PoolCache poolCache;
 
     /* Cached dynamic memory usage for coins and anchor trees. */
     mutable size_t cachedCoinsUsage;
@@ -305,10 +336,19 @@ public:
      */
     CCoinsViewCache(const CCoinsViewCache &) = delete;
 
+    // Pool 2 reserves the null root for an empty history.
+    bool PushPoolTree(const uint256& root, const std::vector<unsigned char>& tree);
+    bool PopPoolTree(const uint256& oldRoot);
+    bool SetPoolMark(const uint256& mark, bool spent);
+
     // Sapling methods
     bool GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const override;
     bool GetNullifier(const uint256 &nullifier) const override;
     uint256 GetBestAnchor() const override;
+
+    bool GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const override;
+    bool GetPoolMark(const uint256& mark) const override;
+    uint256 GetBestPoolRoot() const override;
 
     // Adds the tree to the Sapling anchor map
     // and sets the current commitment root to this root.
@@ -335,7 +375,8 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    ShieldedCache& sapling) override;
+                    ShieldedCache& sapling,
+                    PoolCache& pool) override;
 
     /**
      * Check if we have the given utxo already loaded in this cache.

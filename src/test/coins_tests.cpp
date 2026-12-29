@@ -15,6 +15,7 @@
 #include "uint256.h"
 #include "undo.h"
 #include "utilstrencodings.h"
+#include "util/system.h"
 #include "random.h"
 
 #include "sapling/incrementalmerkletree.h"
@@ -150,7 +151,8 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    ShieldedCache& sapling) override
+                    ShieldedCache& sapling,
+                    PoolCache& pool) override
     {
         for (CCoinsMap::iterator it = mapCoins.begin(); it != mapCoins.end(); ) {
             if (it->second.flags & CCoinsCacheEntry::DIRTY) {
@@ -206,7 +208,11 @@ public:
         // Manually recompute the dynamic usage of the whole data, and compare it.
         size_t ret = memusage::DynamicUsage(cacheCoins) +
                      memusage::DynamicUsage(saplingCache.mapAnchors) +
-                     memusage::DynamicUsage(saplingCache.mapNullifiers);
+                     memusage::DynamicUsage(saplingCache.mapNullifiers) +
+                     memusage::DynamicUsage(poolCache.mapTrees) +
+                     memusage::DynamicUsage(poolCache.mapMarks);
+        for (const auto& item : poolCache.mapTrees)
+            ret += memusage::DynamicUsage(item.second.vchTree);
         size_t count = 0;
         for (const auto& entry : cacheCoins) {
             ret += memusage::DynamicUsage(entry.second.coin);
@@ -242,7 +248,14 @@ struct StoredValue
 class GoldenCoinsDB : public CCoinsViewDB
 {
 public:
-    GoldenCoinsDB() : CCoinsViewDB(1 << 20, true) {}
+    explicit GoldenCoinsDB(bool memory = true) : CCoinsViewDB(1 << 20, memory) {}
+
+    bool HasPoolRoot() const { return db.Exists('o'); }
+
+    void WriteTree(const uint256& root, const std::vector<unsigned char>& bytes)
+    {
+        BOOST_REQUIRE(db.Write(std::make_pair('O', root), bytes));
+    }
 
     void HashRows(CSHA256& hash)
     {
@@ -269,7 +282,7 @@ CTransaction ShieldedSpend(const uint256& anchor, const uint256& nullifier)
 }
 }
 
-BOOST_AUTO_TEST_CASE(shielded_cache_golden)
+static void CheckGoldenRows(bool readPool)
 {
     GoldenCoinsDB db;
     CSHA256 hash;
@@ -279,6 +292,12 @@ BOOST_AUTO_TEST_CASE(shielded_cache_golden)
     const auto kept = ShieldedSpend(first, uint256S("11"));
     const auto undone = ShieldedSpend(first, uint256S("12"));
     CCoinsViewCache cache(&db);
+    if (readPool) {
+        std::vector<unsigned char> bytes;
+        BOOST_CHECK(cache.GetBestPoolRoot().IsNull());
+        BOOST_CHECK(!cache.GetPoolTree(first, bytes));
+        BOOST_CHECK(!cache.GetPoolMark(uint256S("11")));
+    }
     cache.PushAnchor(tree);
     tree.append(uint256S("02"));
     const auto second = tree.root();
@@ -295,9 +314,12 @@ BOOST_AUTO_TEST_CASE(shielded_cache_golden)
     CNullifiersMap marks;
     marks[uint256S("11")];
     marks[uint256S("12")];
+    PoolCache unused;
+    if (readPool) unused.mapMarks[uint256S("11")];
     const auto maps = [&] {
         return memusage::DynamicUsage(CCoinsMap{}) + memusage::DynamicUsage(anchors) +
-               memusage::DynamicUsage(marks);
+               memusage::DynamicUsage(marks) + memusage::DynamicUsage(unused.mapTrees) +
+               memusage::DynamicUsage(unused.mapMarks);
     };
     BOOST_CHECK_EQUAL(cache.DynamicMemoryUsage(), maps() + 128);
     cache.SetBestBlock(uint256S("a1"));
@@ -305,6 +327,7 @@ BOOST_AUTO_TEST_CASE(shielded_cache_golden)
     db.HashRows(hash);
     anchors.clear();
     marks.clear();
+    unused.mapMarks.clear();
     BOOST_CHECK_EQUAL(cache.DynamicMemoryUsage(), maps());
     BOOST_CHECK(!cache.HaveShieldedRequirements(kept));
     BOOST_CHECK(!cache.HaveShieldedRequirements(undone));
@@ -329,6 +352,483 @@ BOOST_AUTO_TEST_CASE(shielded_cache_golden)
     unsigned char digest[CSHA256::OUTPUT_SIZE];
     hash.Finalize(digest);
     BOOST_CHECK_EQUAL(HexStr(digest), "db354144d558a914bcdbc6fdbac93067c65e556288920255557adbc5cda745f4");
+}
+
+BOOST_AUTO_TEST_CASE(shielded_cache_golden)
+{
+    SetDataDir("coins_golden");
+    ClearDatadirCache();
+    CheckGoldenRows(false);
+}
+
+BOOST_AUTO_TEST_CASE(pool2_empty_writes_nothing)
+{
+    SetDataDir("coins_golden");
+    ClearDatadirCache();
+    CheckGoldenRows(true);
+}
+
+namespace {
+struct PoolDiskSetup : BasicTestingSetup
+{
+    const std::string previous{gArgs.GetArg("-datadir", "")};
+
+    PoolDiskSetup()
+    {
+        SetDataDir("pool2");
+        ClearDatadirCache();
+    }
+
+    ~PoolDiskSetup()
+    {
+        gArgs.ForceSetArg("-datadir", previous);
+        ClearDatadirCache();
+    }
+};
+}
+
+BOOST_FIXTURE_TEST_CASE(pool2_marks, PoolDiskSetup)
+{
+    const auto mark = uint256S("11");
+    const auto other = uint256S("12");
+    {
+        GoldenCoinsDB db(false);
+        CCoinsViewCache parent(&db);
+        CCoinsViewCache child(&parent);
+        child.SetNullifiers(ShieldedSpend(uint256S("01"), mark), true);
+        BOOST_CHECK(!child.GetPoolMark(mark));
+        BOOST_REQUIRE(child.SetPoolMark(mark, true));
+        BOOST_CHECK(!child.SetPoolMark(mark, true));
+        BOOST_REQUIRE(child.SetPoolMark(other, true));
+        BOOST_CHECK(!child.GetNullifier(other));
+        BOOST_REQUIRE(child.Flush());
+        BOOST_CHECK(!parent.SetPoolMark(mark, true));
+        BOOST_REQUIRE(parent.SetPoolMark(other, false));
+        parent.SetBestBlock(uint256S("a1"));
+        BOOST_REQUIRE(parent.Flush());
+        BOOST_CHECK(!db.GetPoolMark(other));
+        BOOST_CHECK(!db.HasPoolRoot());
+    }
+    GoldenCoinsDB db(false);
+    CCoinsViewCache cache(&db);
+    BOOST_CHECK(cache.GetPoolMark(mark));
+    BOOST_CHECK(!cache.SetPoolMark(mark, true));
+    BOOST_REQUIRE(cache.SetPoolMark(mark, false));
+    cache.SetBestBlock(uint256S("a2"));
+    BOOST_REQUIRE(cache.Flush());
+    BOOST_CHECK(!db.GetPoolMark(mark));
+    BOOST_CHECK(db.GetNullifier(mark));
+}
+
+BOOST_AUTO_TEST_CASE(pool2_roots)
+{
+    GoldenCoinsDB db;
+    CCoinsViewBacked view(&db);
+    CCoinsViewCacheTest parent(&view);
+    CCoinsViewCacheTest child(&parent);
+    const auto first = uint256S("21");
+    const auto second = uint256S("22");
+    const std::vector<unsigned char> full(4096, 42);
+    std::vector<unsigned char> bytes;
+    BOOST_REQUIRE(child.PushPoolTree(first, full));
+    BOOST_REQUIRE(child.PushPoolTree(first, {1}));
+    BOOST_REQUIRE(child.PopPoolTree(first));
+    BOOST_REQUIRE(child.GetPoolTree(first, bytes));
+    BOOST_CHECK(bytes == full);
+    BOOST_CHECK(child.usage() >= full.size());
+    child.SelfTest();
+    BOOST_REQUIRE(child.PushPoolTree(second, {2}));
+    BOOST_REQUIRE(child.Flush());
+    parent.SelfTest();
+    BOOST_CHECK(parent.GetBestPoolRoot() == second);
+    parent.SetBestBlock(uint256S("a1"));
+    BOOST_REQUIRE(parent.Flush());
+    parent.SelfTest();
+    BOOST_CHECK(view.GetBestPoolRoot() == second);
+    BOOST_REQUIRE(child.PopPoolTree(first));
+    BOOST_CHECK(!child.GetPoolTree(second, bytes));
+    BOOST_CHECK(!child.PopPoolTree(second));
+    BOOST_REQUIRE(child.Flush());
+    BOOST_CHECK(!parent.GetPoolTree(second, bytes));
+    parent.SelfTest();
+    BOOST_REQUIRE(child.PushPoolTree(second, {3}));
+    BOOST_REQUIRE(child.Flush());
+    parent.SelfTest();
+    parent.SetBestBlock(uint256S("a2"));
+    BOOST_REQUIRE(parent.Flush());
+    BOOST_REQUIRE(view.GetPoolTree(second, bytes));
+    BOOST_CHECK(bytes == std::vector<unsigned char>{3});
+    BOOST_REQUIRE(view.GetPoolTree(first, bytes));
+    BOOST_CHECK(bytes == full);
+
+    SaplingMerkleTree tree;
+    tree.append(uint256S("01"));
+    parent.PushAnchor(tree);
+    BOOST_CHECK(!parent.GetPoolTree(tree.root(), bytes));
+    BOOST_REQUIRE(parent.Flush());
+    BOOST_CHECK(!db.GetPoolTree(tree.root(), bytes));
+    BOOST_CHECK(!db.GetSaplingAnchorAt(first, tree));
+}
+
+BOOST_AUTO_TEST_CASE(pool2_tree_limit)
+{
+    GoldenCoinsDB db;
+    CCoinsViewCache cache(&db);
+    const auto root = uint256S("31");
+    const std::vector<unsigned char> large(4097, 1);
+    BOOST_CHECK(!cache.PushPoolTree(root, large));
+    BOOST_CHECK(cache.GetBestPoolRoot().IsNull());
+    PoolCache pool;
+    pool.mapTrees[root].vchTree = large;
+    pool.mapTrees[root].entered = true;
+    pool.mapTrees[root].flags = PoolTreeEntry::DIRTY;
+    ShieldedCache sapling;
+    CCoinsMap coins;
+    BOOST_CHECK(!cache.BatchWrite(coins, uint256S("a1"), sapling, pool));
+    BOOST_CHECK(!db.BatchWrite(coins, uint256S("a1"), sapling, pool));
+    BOOST_CHECK(db.GetBestBlock().IsNull());
+    db.WriteTree(root, large);
+    std::vector<unsigned char> bytes;
+    BOOST_CHECK(!cache.GetPoolTree(root, bytes));
+    BOOST_CHECK(bytes.empty());
+}
+
+BOOST_AUTO_TEST_CASE(pool2_untouched_child)
+{
+    GoldenCoinsDB db;
+    CCoinsViewCache parent(&db);
+    const auto root = uint256S("41");
+    BOOST_REQUIRE(parent.PushPoolTree(root, {4}));
+    CCoinsViewCache child(&parent);
+    child.SetBestBlock(uint256S("a1"));
+    BOOST_REQUIRE(child.Flush());
+    BOOST_CHECK(parent.GetBestPoolRoot() == root);
+    BOOST_REQUIRE(parent.Flush());
+    BOOST_CHECK(db.GetBestPoolRoot() == root);
+}
+
+BOOST_FIXTURE_TEST_CASE(pool2_pop_to_nothing, PoolDiskSetup)
+{
+    const auto root = uint256S("51");
+    {
+        GoldenCoinsDB db(false);
+        CCoinsViewCache parent(&db);
+        CCoinsViewCache child(&parent);
+        BOOST_REQUIRE(parent.PushPoolTree(root, {5}));
+        parent.SetBestBlock(uint256S("a1"));
+        BOOST_REQUIRE(parent.Flush());
+        BOOST_REQUIRE(db.HasPoolRoot());
+        BOOST_REQUIRE(child.PopPoolTree(uint256()));
+        BOOST_CHECK(child.GetBestPoolRoot().IsNull());
+        child.SetBestBlock(uint256S("a2"));
+        BOOST_REQUIRE(child.Flush());
+        BOOST_CHECK(parent.GetBestPoolRoot().IsNull());
+        BOOST_REQUIRE(parent.Flush());
+    }
+    GoldenCoinsDB db(false);
+    BOOST_CHECK(db.GetBestBlock() == uint256S("a2"));
+    BOOST_CHECK(!db.HasPoolRoot());
+    BOOST_CHECK(db.GetBestPoolRoot().IsNull());
+    std::vector<unsigned char> bytes;
+    BOOST_CHECK(!db.GetPoolTree(root, bytes));
+}
+
+BOOST_FIXTURE_TEST_CASE(pool2_pop_restart, PoolDiskSetup)
+{
+    const auto first = uint256S("61");
+    const auto second = uint256S("62");
+    const auto transient = uint256S("63");
+    {
+        GoldenCoinsDB db(false);
+        CCoinsViewCache cache(&db);
+        BOOST_REQUIRE(cache.PushPoolTree(first, {1}));
+        BOOST_REQUIRE(cache.PushPoolTree(second, {2}));
+        cache.SetBestBlock(uint256S("a1"));
+        BOOST_REQUIRE(cache.Flush());
+        BOOST_CHECK(db.GetBestPoolRoot() == second);
+        BOOST_REQUIRE(cache.PopPoolTree(first));
+        BOOST_REQUIRE(cache.PushPoolTree(transient, {3}));
+        BOOST_REQUIRE(cache.PopPoolTree(first));
+        cache.SetBestBlock(uint256S("a2"));
+        BOOST_REQUIRE(cache.Flush());
+    }
+    GoldenCoinsDB db(false);
+    CCoinsViewCache cache(&db);
+    BOOST_CHECK(cache.GetBestPoolRoot() == first);
+    std::vector<unsigned char> bytes;
+    BOOST_REQUIRE(cache.GetPoolTree(first, bytes));
+    BOOST_CHECK(bytes == std::vector<unsigned char>{1});
+    BOOST_CHECK(!cache.GetPoolTree(second, bytes));
+    BOOST_CHECK(!cache.GetPoolTree(transient, bytes));
+    BOOST_REQUIRE(cache.PushPoolTree(second, {2}));
+    cache.SetBestBlock(uint256S("a3"));
+    BOOST_REQUIRE(cache.Flush());
+    BOOST_CHECK(db.GetPoolTree(second, bytes));
+}
+
+namespace {
+
+typedef std::vector<unsigned char> Pool2Bytes;
+typedef std::map<Pool2Bytes, Pool2Bytes> Pool2Rows;
+
+//! A value that is written without a length in front.
+struct Pool2RawValue
+{
+    Pool2Bytes bytes;
+    template<typename Stream>
+    void Serialize(Stream& stream) const
+    {
+        for (const unsigned char c : bytes) stream << c;
+    }
+};
+
+class Pool2RowsDB : public CCoinsViewDB
+{
+public:
+    explicit Pool2RowsDB(bool memory) : CCoinsViewDB(1 << 20, memory) {}
+
+    //! Every row that is not a coin, as raw bytes.
+    Pool2Rows ReadRows()
+    {
+        Pool2Rows rows;
+        std::unique_ptr<CDBIterator> it(db.NewIterator());
+        for (it->SeekToFirst(); it->Valid(); it->Next()) {
+            const auto key = it->GetKey();
+            StoredValue value;
+            BOOST_REQUIRE(it->GetValue(value));
+            const Pool2Bytes name(key.begin(), key.end());
+            if (name[0] != 'C') rows[name] = value.bytes;
+        }
+        return rows;
+    }
+
+    void WriteRaw(char letter, const uint256& hash, const Pool2Bytes& bytes)
+    {
+        BOOST_REQUIRE(db.Write(std::make_pair(letter, hash), Pool2RawValue{bytes}));
+    }
+    void WriteRawBest(const Pool2Bytes& bytes) { BOOST_REQUIRE(db.Write('o', Pool2RawValue{bytes})); }
+};
+
+Pool2Bytes Pool2Key(char letter, const uint256& hash = uint256())
+{
+    Pool2Bytes key(1, letter);
+    if (!hash.IsNull()) key.insert(key.end(), hash.begin(), hash.end());
+    return key;
+}
+
+struct Pool2Block
+{
+    uint256 id;
+    uint256 root; // null: the pool has no tree yet
+    Pool2Bytes tree;
+    std::vector<uint256> marks;
+};
+
+//! The rows that a chain must leave behind, written down without the cache or the database code.
+Pool2Rows Pool2ExpectedRows(const std::vector<Pool2Block>& chain)
+{
+    Pool2Rows rows;
+    for (const Pool2Block& block : chain) {
+        for (const uint256& mark : block.marks) rows[Pool2Key('N', mark)] = {1};
+        if (block.root.IsNull()) continue;
+        const size_t size = block.tree.size();
+        Pool2Bytes value;
+        if (size < 253) {
+            value = {(unsigned char)size};
+        } else {
+            value = {253, (unsigned char)(size & 255), (unsigned char)(size >> 8)};
+        }
+        value.insert(value.end(), block.tree.begin(), block.tree.end());
+        rows[Pool2Key('O', block.root)] = value;
+    }
+    const uint256& best = chain.back().root;
+    if (!best.IsNull()) rows[Pool2Key('o')] = Pool2Bytes(best.begin(), best.end());
+    const uint256& tip = chain.back().id;
+    rows[Pool2Key('B')] = Pool2Bytes(tip.begin(), tip.end());
+    return rows;
+}
+
+} // namespace
+
+// Connect and disconnect random blocks through two caches, back to no tree at all, with partial
+// batches and with a database that is closed and opened again. A plain list of blocks is the judge.
+BOOST_FIXTURE_TEST_CASE(pool2_follows_the_chain, PoolDiskSetup)
+{
+    gArgs.ForceSetArg("-dbbatchsize", "1"); // each coin is a partial write
+    std::unique_ptr<Pool2RowsDB> db(new Pool2RowsDB(false));
+    std::unique_ptr<CCoinsViewCacheTest> tip(new CCoinsViewCacheTest(db.get()));
+
+    std::vector<Pool2Block> chain(1);
+    chain[0].id = InsecureRand256();
+    std::vector<Pool2Block> undone;
+    std::vector<uint256> seenRoots{InsecureRand256()};
+    std::vector<uint256> seenMarks{InsecureRand256()};
+    int restarts = 0, again = 0, nothing = 0, same = 0;
+
+    for (int i = 0; i < 600; i++) {
+        CCoinsViewCacheTest view(tip.get());
+        // 30 steps mostly forward, then 30 steps back: the chain always returns to its start.
+        const bool back = (i / 30) % 2 || InsecureRandRange(10) < 2;
+        if (chain.size() > 1 && back) {
+            const Pool2Block block = chain.back();
+            chain.pop_back();
+            view.SpendCoin(COutPoint(block.id, 0));
+            for (const uint256& mark : block.marks) BOOST_REQUIRE(view.SetPoolMark(mark, false));
+            BOOST_REQUIRE(view.PopPoolTree(chain.back().root));
+            if (chain.back().root.IsNull() && !block.root.IsNull()) nothing++;
+            view.SetBestBlock(chain.back().id);
+            undone.push_back(block);
+        } else {
+            Pool2Block block;
+            if (!undone.empty() && InsecureRandBool()) {
+                block = undone.back();
+                undone.pop_back();
+                again++;
+            } else {
+                undone.clear();
+                block.id = InsecureRand256();
+                block.root = chain.back().root;
+                block.tree = chain.back().tree;
+                if (InsecureRandRange(3) > 0) {
+                    block.root = InsecureRand256();
+                    block.tree.assign(InsecureRandRange(4) ? InsecureRandRange(300) : 4096, (unsigned char)InsecureRandRange(256));
+                    seenRoots.push_back(block.root);
+                } else {
+                    same++;
+                }
+                // A mark that a disconnect set free may be used again, by another block.
+                const uint256 old = seenMarks[InsecureRandRange(seenMarks.size())];
+                if (!view.GetPoolMark(old)) block.marks.push_back(old);
+                if (InsecureRandBool()) {
+                    block.marks.push_back(InsecureRand256());
+                    seenMarks.push_back(block.marks.back());
+                }
+            }
+            for (const uint256& mark : block.marks) {
+                BOOST_REQUIRE(view.SetPoolMark(mark, true));
+                BOOST_REQUIRE(!view.SetPoolMark(mark, true));
+            }
+            view.AddCoin(COutPoint(block.id, 0), Coin(CTxOut(1, CScript() << OP_TRUE), chain.size(), false, false), false);
+            if (!block.root.IsNull()) BOOST_REQUIRE(view.PushPoolTree(block.root, block.tree));
+            view.SetBestBlock(block.id);
+            chain.push_back(block);
+        }
+        // Sometimes work is thrown away, as for a block that turns out to be bad.
+        if (InsecureRandRange(8) == 0) {
+            CCoinsViewCache bad(&view);
+            const uint256 junk = InsecureRand256();
+            BOOST_REQUIRE(bad.PushPoolTree(junk, {1}));
+            BOOST_REQUIRE(bad.SetPoolMark(junk, true));
+            seenRoots.push_back(junk);
+            seenMarks.push_back(junk);
+        }
+        view.SelfTest();
+        BOOST_REQUIRE(view.Flush());
+        tip->SelfTest();
+
+        if (InsecureRandRange(6) == 0) {
+            BOOST_REQUIRE(tip->Flush());
+            tip->SelfTest();
+            BOOST_REQUIRE(db->ReadRows() == Pool2ExpectedRows(chain));
+            if (InsecureRandBool()) {
+                tip.reset();
+                db.reset();
+                db.reset(new Pool2RowsDB(false));
+                tip.reset(new CCoinsViewCacheTest(db.get()));
+                BOOST_REQUIRE(db->ReadRows() == Pool2ExpectedRows(chain));
+                restarts++;
+            }
+        }
+
+        std::map<uint256, Pool2Bytes> trees;
+        std::map<uint256, bool> marks;
+        for (const Pool2Block& block : chain) {
+            if (!block.root.IsNull()) trees[block.root] = block.tree;
+            for (const uint256& mark : block.marks) marks[mark] = true;
+        }
+        BOOST_REQUIRE(tip->GetBestPoolRoot() == chain.back().root);
+        for (int n = 0; n < 10; n++) {
+            const uint256& root = seenRoots[InsecureRandRange(seenRoots.size())];
+            const uint256& mark = seenMarks[InsecureRandRange(seenMarks.size())];
+            Pool2Bytes bytes;
+            BOOST_REQUIRE_EQUAL(tip->GetPoolTree(root, bytes), trees.count(root) == 1);
+            if (trees.count(root)) BOOST_REQUIRE(bytes == trees[root]);
+            BOOST_REQUIRE_EQUAL(tip->GetPoolMark(mark), marks.count(mark) == 1);
+            // Nothing of this pool may be seen by the first one.
+            SaplingMerkleTree tree;
+            BOOST_REQUIRE(!tip->GetNullifier(mark));
+            BOOST_REQUIRE(!tip->GetSaplingAnchorAt(root, tree));
+        }
+    }
+    // The random way must have met the cases that matter.
+    BOOST_CHECK(restarts > 0);
+    BOOST_CHECK(again > 0);
+    BOOST_CHECK(nothing > 0);
+    BOOST_CHECK(same > 0);
+
+    tip.reset();
+    db.reset();
+    gArgs.ForceSetArg("-dbbatchsize", std::to_string(nDefaultDbBatchSize));
+}
+
+// Damaged rows are never a tree, and a refused step back changes nothing.
+BOOST_AUTO_TEST_CASE(pool2_damaged_rows)
+{
+    const auto root = uint256S("71");
+    const auto tipRoot = uint256S("72");
+    Pool2Bytes tooLarge(3 + 4097, 7);
+    tooLarge[0] = 253;
+    tooLarge[1] = 1;
+    tooLarge[2] = 16;
+    const std::vector<Pool2Bytes> damaged{
+        {},                                             // no length
+        {3, 1, 2},                                      // cut
+        {2, 1, 2, 3},                                   // a byte too many
+        {253, 1, 0, 9},                                 // a length in a longer form than needed
+        {253, 1},                                       // cut in the length
+        {254, 255, 255, 255, 1},                        // a large length without bytes
+        {255, 255, 255, 255, 255, 255, 255, 255, 255},  // the largest length
+        tooLarge,
+    };
+    for (const Pool2Bytes& value : damaged) {
+        Pool2RowsDB db(true);
+        CCoinsViewCacheTest cache(&db);
+        db.WriteRaw('O', root, value);
+        BOOST_REQUIRE(cache.PushPoolTree(tipRoot, {8}));
+        Pool2Bytes bytes{42};
+        BOOST_CHECK(!db.GetPoolTree(root, bytes));
+        BOOST_CHECK(!cache.GetPoolTree(root, bytes));
+        BOOST_CHECK(bytes == Pool2Bytes{42});
+        BOOST_CHECK(!cache.PopPoolTree(root));
+        BOOST_CHECK(cache.GetBestPoolRoot() == tipRoot);
+        BOOST_CHECK(cache.GetPoolTree(tipRoot, bytes));
+        BOOST_CHECK(bytes == Pool2Bytes{8});
+        cache.SelfTest();
+    }
+
+    Pool2RowsDB db(true);
+    CCoinsViewCacheTest cache(&db);
+    // A mark counts as used whatever its value says.
+    db.WriteRaw('N', root, {0});
+    db.WriteRaw('N', tipRoot, {});
+    BOOST_CHECK(!cache.SetPoolMark(root, true));
+    BOOST_CHECK(!cache.SetPoolMark(tipRoot, true));
+    // A best root that is cut is no root.
+    db.WriteRawBest(Pool2Bytes(31, 1));
+    BOOST_CHECK(cache.GetBestPoolRoot().IsNull());
+    // The null root is no tree, and there is nothing to take back.
+    BOOST_CHECK(cache.PushPoolTree(uint256(), {1}));
+    Pool2Bytes bytes;
+    BOOST_CHECK(!cache.GetPoolTree(uint256(), bytes));
+    BOOST_CHECK(!cache.PopPoolTree(root));
+    // A tree without bytes is a tree.
+    BOOST_REQUIRE(cache.PushPoolTree(root, {}));
+    BOOST_CHECK(!cache.PushPoolTree(uint256(), {1}));
+    cache.SetBestBlock(uint256S("a1"));
+    BOOST_REQUIRE(cache.Flush());
+    bytes = {1};
+    BOOST_CHECK(db.GetPoolTree(root, bytes));
+    BOOST_CHECK(bytes.empty());
 }
 
 BOOST_AUTO_TEST_CASE(shielded_cache_current_root)
@@ -1205,7 +1705,8 @@ void WriteCoinsViewEntry(CCoinsView& view, CAmount value, char flags)
     CCoinsMap map;
     InsertCoinsMapEntry(map, value, flags);
     ShieldedCache sapling;
-    view.BatchWrite(map, {}, sapling);
+    PoolCache pool;
+    view.BatchWrite(map, {}, sapling, pool);
 }
 
 class SingleEntryCacheTest

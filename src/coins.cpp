@@ -21,12 +21,16 @@ CCoinsViewCursor *CCoinsView::Cursor() const { return 0; }
 
 bool CCoinsView::BatchWrite(CCoinsMap& mapCoins,
                             const uint256& hashBlock,
-                            ShieldedCache& sapling) { return false; }
+                            ShieldedCache& sapling,
+                            PoolCache& pool) { return false; }
 
 // Sapling
 bool CCoinsView::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const { return false; }
 bool CCoinsView::GetNullifier(const uint256 &nullifier) const { return false; }
 uint256 CCoinsView::GetBestAnchor() const { return uint256(); };
+bool CCoinsView::GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const { return false; }
+bool CCoinsView::GetPoolMark(const uint256& mark) const { return false; }
+uint256 CCoinsView::GetBestPoolRoot() const { return uint256(); }
 
 CCoinsViewBacked::CCoinsViewBacked(CCoinsView* viewIn) : base(viewIn) {}
 bool CCoinsViewBacked::GetCoin(const COutPoint& outpoint, Coin& coin) const { return base->GetCoin(outpoint, coin); }
@@ -39,13 +43,17 @@ size_t CCoinsViewBacked::EstimateSize() const { return base->EstimateSize(); }
 
 bool CCoinsViewBacked::BatchWrite(CCoinsMap& mapCoins,
                                   const uint256& hashBlock,
-                                  ShieldedCache& sapling)
-{ return base->BatchWrite(mapCoins, hashBlock, sapling); }
+                                  ShieldedCache& sapling,
+                                  PoolCache& pool)
+{ return base->BatchWrite(mapCoins, hashBlock, sapling, pool); }
 
 // Sapling
 bool CCoinsViewBacked::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const { return base->GetSaplingAnchorAt(rt, tree); }
 bool CCoinsViewBacked::GetNullifier(const uint256 &nullifier) const { return base->GetNullifier(nullifier); }
 uint256 CCoinsViewBacked::GetBestAnchor() const { return base->GetBestAnchor(); }
+bool CCoinsViewBacked::GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const { return base->GetPoolTree(root, tree); }
+bool CCoinsViewBacked::GetPoolMark(const uint256& mark) const { return base->GetPoolMark(mark); }
+uint256 CCoinsViewBacked::GetBestPoolRoot() const { return base->GetBestPoolRoot(); }
 
 SaltedOutpointHasher::SaltedOutpointHasher() : k0(GetRand(std::numeric_limits<uint64_t>::max())), k1(GetRand(std::numeric_limits<uint64_t>::max())) {}
 SaltedIdHasher::SaltedIdHasher() : k0(GetRand(std::numeric_limits<uint64_t>::max())), k1(GetRand(std::numeric_limits<uint64_t>::max())) {}
@@ -56,6 +64,8 @@ size_t CCoinsViewCache::DynamicMemoryUsage() const {
     return memusage::DynamicUsage(cacheCoins) +
            memusage::DynamicUsage(saplingCache.mapAnchors) +
            memusage::DynamicUsage(saplingCache.mapNullifiers) +
+           memusage::DynamicUsage(poolCache.mapTrees) +
+           memusage::DynamicUsage(poolCache.mapMarks) +
            cachedCoinsUsage;
 }
 
@@ -235,8 +245,11 @@ void BatchWriteNullifiers(CNullifiersMap &mapNullifiers, CNullifiersMap &cacheNu
 
 bool CCoinsViewCache::BatchWrite(CCoinsMap& mapCoins,
                                  const uint256& hashBlockIn,
-                                 ShieldedCache& sapling)
+                                 ShieldedCache& sapling,
+                                 PoolCache& pool)
 {
+    if (!pool.ValidTreeSizes()) return false;
+
     for (CCoinsMap::iterator it = mapCoins.begin(); it != mapCoins.end(); it = mapCoins.erase(it)) {
         // Ignore non-dirty entries (optimization).
         if (!(it->second.flags & CCoinsCacheEntry::DIRTY)) {
@@ -296,16 +309,33 @@ bool CCoinsViewCache::BatchWrite(CCoinsMap& mapCoins,
     ::BatchWriteNullifiers(sapling.mapNullifiers, saplingCache.mapNullifiers);
     saplingCache.hashBestAnchor = sapling.hashBestAnchor;
 
+    for (auto& item : pool.mapTrees) {
+        if (!(item.second.flags & PoolTreeEntry::DIRTY)) continue;
+        auto& entry = poolCache.mapTrees[item.first];
+        cachedCoinsUsage -= memusage::DynamicUsage(entry.vchTree);
+        entry = std::move(item.second);
+        cachedCoinsUsage += memusage::DynamicUsage(entry.vchTree);
+    }
+    pool.mapTrees.clear();
+    ::BatchWriteNullifiers(pool.mapMarks, poolCache.mapMarks);
+    if (pool.known) {
+        poolCache.hashBestRoot = pool.hashBestRoot;
+        poolCache.known = true;
+    }
+
     hashBlock = hashBlockIn;
     return true;
 }
 
 bool CCoinsViewCache::Flush()
 {
-    bool fOk = base->BatchWrite(cacheCoins, hashBlock, saplingCache);
+    bool fOk = base->BatchWrite(cacheCoins, hashBlock, saplingCache, poolCache);
     cacheCoins.clear();
     saplingCache.mapAnchors.clear();
     saplingCache.mapNullifiers.clear();
+    poolCache.mapTrees.clear();
+    poolCache.mapMarks.clear();
+    poolCache.known = false;
     cachedCoinsUsage = 0;
     return fOk;
 }
@@ -405,6 +435,91 @@ const Coin& AccessByTxid(const CCoinsViewCache& view, const uint256& txid)
         ++iter.n;
     }
     return coinEmpty;
+}
+
+// Pool 2
+
+bool PoolCache::ValidTreeSizes() const
+{
+    for (const auto& item : mapTrees) {
+        if (item.second.vchTree.size() > MAX_TREE_SIZE) return false;
+    }
+    return true;
+}
+
+uint256 CCoinsViewCache::GetBestPoolRoot() const
+{
+    // Only a push or pop needs to propagate a root on flush.
+    return poolCache.known ? poolCache.hashBestRoot : base->GetBestPoolRoot();
+}
+
+bool CCoinsViewCache::GetPoolTree(const uint256& root, std::vector<unsigned char>& tree) const
+{
+    auto it = poolCache.mapTrees.find(root);
+    if (it == poolCache.mapTrees.end()) {
+        std::vector<unsigned char> bytes;
+        if (!base->GetPoolTree(root, bytes) || bytes.size() > PoolCache::MAX_TREE_SIZE)
+            return false;
+        it = poolCache.mapTrees.emplace(root, PoolTreeEntry{}).first;
+        it->second.entered = true;
+        it->second.vchTree = std::move(bytes);
+        cachedCoinsUsage += memusage::DynamicUsage(it->second.vchTree);
+    }
+    if (!it->second.entered) return false;
+    tree = it->second.vchTree;
+    return true;
+}
+
+bool CCoinsViewCache::PushPoolTree(const uint256& root, const std::vector<unsigned char>& tree)
+{
+    if (tree.size() > PoolCache::MAX_TREE_SIZE) return false;
+    if (root == GetBestPoolRoot()) return true;
+    if (root.IsNull()) return false;
+
+    auto& entry = poolCache.mapTrees[root];
+    cachedCoinsUsage -= memusage::DynamicUsage(entry.vchTree);
+    entry.vchTree = tree;
+    cachedCoinsUsage += memusage::DynamicUsage(entry.vchTree);
+    entry.entered = true;
+    entry.flags = PoolTreeEntry::DIRTY;
+    poolCache.hashBestRoot = root;
+    poolCache.known = true;
+    return true;
+}
+
+bool CCoinsViewCache::PopPoolTree(const uint256& oldRoot)
+{
+    const auto current = GetBestPoolRoot();
+    if (current == oldRoot) return true;
+    std::vector<unsigned char> tree;
+    if (current.IsNull() || (!oldRoot.IsNull() && !GetPoolTree(oldRoot, tree))) return false;
+
+    // Mask the parent's copy even when this cache never read the current tree.
+    auto& entry = poolCache.mapTrees[current];
+    cachedCoinsUsage -= memusage::DynamicUsage(entry.vchTree);
+    entry = PoolTreeEntry{};
+    entry.flags = PoolTreeEntry::DIRTY;
+    poolCache.hashBestRoot = oldRoot;
+    poolCache.known = true;
+    return true;
+}
+
+bool CCoinsViewCache::GetPoolMark(const uint256& mark) const
+{
+    auto it = poolCache.mapMarks.find(mark);
+    if (it != poolCache.mapMarks.end()) return it->second.entered;
+    const bool spent = base->GetPoolMark(mark);
+    poolCache.mapMarks[mark].entered = spent;
+    return spent;
+}
+
+bool CCoinsViewCache::SetPoolMark(const uint256& mark, bool spent)
+{
+    if (GetPoolMark(mark) == spent) return false;
+    auto& entry = poolCache.mapMarks.at(mark);
+    entry.entered = spent;
+    entry.flags = CNullifiersCacheEntry::DIRTY;
+    return true;
 }
 
 // Sapling
