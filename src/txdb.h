@@ -87,18 +87,13 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    const uint256& hashSaplingAnchor,
-                    CAnchorsSaplingMap& mapSaplingAnchors,
-                    CNullifiersMap& mapSaplingNullifiers) override;
+                    ShieldedCache& sapling) override;
 
     // Sapling, the implementation of the following functions can be found in sapling_txdb.cpp.
     bool GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const override;
     bool GetNullifier(const uint256 &nf) const override;
     uint256 GetBestAnchor() const override;
-    bool BatchWriteSapling(const uint256& hashSaplingAnchor,
-                           CAnchorsSaplingMap& mapSaplingAnchors,
-                           CNullifiersMap& mapSaplingNullifiers,
-                           CDBBatch& batch);
+    bool BatchWriteSapling(ShieldedCache& sapling, CDBBatch& batch);
 };
 
 /** Specialization of CCoinsViewCursor to iterate over a CCoinsViewDB */

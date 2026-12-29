@@ -21,9 +21,7 @@ CCoinsViewCursor *CCoinsView::Cursor() const { return 0; }
 
 bool CCoinsView::BatchWrite(CCoinsMap& mapCoins,
                             const uint256& hashBlock,
-                            const uint256& hashSaplingAnchor,
-                            CAnchorsSaplingMap& mapSaplingAnchors,
-                            CNullifiersMap& mapSaplingNullifiers) { return false; }
+                            ShieldedCache& sapling) { return false; }
 
 // Sapling
 bool CCoinsView::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const { return false; }
@@ -41,10 +39,8 @@ size_t CCoinsViewBacked::EstimateSize() const { return base->EstimateSize(); }
 
 bool CCoinsViewBacked::BatchWrite(CCoinsMap& mapCoins,
                                   const uint256& hashBlock,
-                                  const uint256& hashSaplingAnchor,
-                                  CAnchorsSaplingMap& mapSaplingAnchors,
-                                  CNullifiersMap& mapSaplingNullifiers)
-{ return base->BatchWrite(mapCoins, hashBlock, hashSaplingAnchor, mapSaplingAnchors, mapSaplingNullifiers); }
+                                  ShieldedCache& sapling)
+{ return base->BatchWrite(mapCoins, hashBlock, sapling); }
 
 // Sapling
 bool CCoinsViewBacked::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const { return base->GetSaplingAnchorAt(rt, tree); }
@@ -58,8 +54,8 @@ CCoinsViewCache::CCoinsViewCache(CCoinsView *baseIn) : CCoinsViewBacked(baseIn),
 
 size_t CCoinsViewCache::DynamicMemoryUsage() const {
     return memusage::DynamicUsage(cacheCoins) +
-           memusage::DynamicUsage(cacheSaplingAnchors) +
-           memusage::DynamicUsage(cacheSaplingNullifiers) +
+           memusage::DynamicUsage(saplingCache.mapAnchors) +
+           memusage::DynamicUsage(saplingCache.mapNullifiers) +
            cachedCoinsUsage;
 }
 
@@ -239,9 +235,7 @@ void BatchWriteNullifiers(CNullifiersMap &mapNullifiers, CNullifiersMap &cacheNu
 
 bool CCoinsViewCache::BatchWrite(CCoinsMap& mapCoins,
                                  const uint256& hashBlockIn,
-                                 const uint256 &hashSaplingAnchorIn,
-                                 CAnchorsSaplingMap& mapSaplingAnchors,
-                                 CNullifiersMap& mapSaplingNullifiers)
+                                 ShieldedCache& sapling)
 {
     for (CCoinsMap::iterator it = mapCoins.begin(); it != mapCoins.end(); it = mapCoins.erase(it)) {
         // Ignore non-dirty entries (optimization).
@@ -298,9 +292,9 @@ bool CCoinsViewCache::BatchWrite(CCoinsMap& mapCoins,
     }
 
     // Sapling
-    ::BatchWriteAnchors<CAnchorsSaplingMap, CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry>(mapSaplingAnchors, cacheSaplingAnchors, cachedCoinsUsage);
-    ::BatchWriteNullifiers(mapSaplingNullifiers, cacheSaplingNullifiers);
-    hashSaplingAnchor = hashSaplingAnchorIn;
+    ::BatchWriteAnchors<CAnchorsSaplingMap, CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry>(sapling.mapAnchors, saplingCache.mapAnchors, cachedCoinsUsage);
+    ::BatchWriteNullifiers(sapling.mapNullifiers, saplingCache.mapNullifiers);
+    saplingCache.hashBestAnchor = sapling.hashBestAnchor;
 
     hashBlock = hashBlockIn;
     return true;
@@ -308,14 +302,10 @@ bool CCoinsViewCache::BatchWrite(CCoinsMap& mapCoins,
 
 bool CCoinsViewCache::Flush()
 {
-    bool fOk = base->BatchWrite(cacheCoins,
-            hashBlock,
-            hashSaplingAnchor,
-            cacheSaplingAnchors,
-            cacheSaplingNullifiers);
+    bool fOk = base->BatchWrite(cacheCoins, hashBlock, saplingCache);
     cacheCoins.clear();
-    cacheSaplingAnchors.clear();
-    cacheSaplingNullifiers.clear();
+    saplingCache.mapAnchors.clear();
+    saplingCache.mapNullifiers.clear();
     cachedCoinsUsage = 0;
     return fOk;
 }
@@ -421,8 +411,8 @@ const Coin& AccessByTxid(const CCoinsViewCache& view, const uint256& txid)
 
 bool CCoinsViewCache::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const {
 
-    CAnchorsSaplingMap::const_iterator it = cacheSaplingAnchors.find(rt);
-    if (it != cacheSaplingAnchors.end()) {
+    CAnchorsSaplingMap::const_iterator it = saplingCache.mapAnchors.find(rt);
+    if (it != saplingCache.mapAnchors.end()) {
         if (it->second.entered) {
             tree = it->second.tree;
             return true;
@@ -435,7 +425,7 @@ bool CCoinsViewCache::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &t
         return false;
     }
 
-    CAnchorsSaplingMap::iterator ret = cacheSaplingAnchors.insert(std::make_pair(rt, CAnchorsSaplingCacheEntry())).first;
+    CAnchorsSaplingMap::iterator ret = saplingCache.mapAnchors.insert(std::make_pair(rt, CAnchorsSaplingCacheEntry())).first;
     ret->second.entered = true;
     ret->second.tree = tree;
     cachedCoinsUsage += ret->second.tree.DynamicMemoryUsage();
@@ -444,7 +434,7 @@ bool CCoinsViewCache::GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &t
 }
 
 bool CCoinsViewCache::GetNullifier(const uint256 &nullifier) const {
-    CNullifiersMap* cacheToUse = &cacheSaplingNullifiers;
+    CNullifiersMap* cacheToUse = &saplingCache.mapNullifiers;
     CNullifiersMap::iterator it = cacheToUse->find(nullifier);
     if (it != cacheToUse->end())
         return it->second.entered;
@@ -460,13 +450,12 @@ bool CCoinsViewCache::GetNullifier(const uint256 &nullifier) const {
 template<typename Tree, typename Cache, typename CacheIterator, typename CacheEntry>
 void CCoinsViewCache::AbstractPushAnchor(
         const Tree &tree,
+        const uint256 &currentRoot,
         Cache &cacheAnchors,
         uint256 &hash
 )
 {
     uint256 newrt = tree.root();
-
-    auto currentRoot = GetBestAnchor();
 
     // We don't want to overwrite an anchor we already have.
     // This occurs when a block doesn't modify mapAnchors at all,
@@ -490,12 +479,17 @@ void CCoinsViewCache::AbstractPushAnchor(
     }
 }
 
+template void CCoinsViewCache::AbstractPushAnchor<SaplingMerkleTree, CAnchorsSaplingMap,
+        CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry>(
+        const SaplingMerkleTree&, const uint256&, CAnchorsSaplingMap&, uint256&);
+
 template<> void CCoinsViewCache::PushAnchor(const SaplingMerkleTree &tree)
 {
     AbstractPushAnchor<SaplingMerkleTree, CAnchorsSaplingMap, CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry>(
             tree,
-            cacheSaplingAnchors,
-            hashSaplingAnchor
+            GetBestAnchor(),
+            saplingCache.mapAnchors,
+            saplingCache.hashBestAnchor
     );
 }
 
@@ -511,12 +505,11 @@ void CCoinsViewCache::BringBestAnchorIntoCache(
 template<typename Tree, typename Cache, typename CacheEntry>
 void CCoinsViewCache::AbstractPopAnchor(
         const uint256 &newrt,
+        const uint256 &currentRoot,
         Cache &cacheAnchors,
         uint256 &hash
 )
 {
-    auto currentRoot = GetBestAnchor();
-
     // Blocks might not change the commitment tree, in which
     // case restoring the "old" anchor during a reorg must
     // have no effect.
@@ -542,15 +535,16 @@ void CCoinsViewCache::AbstractPopAnchor(
 void CCoinsViewCache::PopAnchor(const uint256 &newrt) {
     AbstractPopAnchor<SaplingMerkleTree, CAnchorsSaplingMap, CAnchorsSaplingCacheEntry>(
             newrt,
-            cacheSaplingAnchors,
-            hashSaplingAnchor
+            GetBestAnchor(),
+            saplingCache.mapAnchors,
+            saplingCache.hashBestAnchor
     );
 }
 
 void CCoinsViewCache::SetNullifiers(const CTransaction& tx, bool spent) {
     if (tx.sapData) {
         for (const SpendDescription& spendDescription : tx.sapData->vShieldedSpend) {
-            std::pair<CNullifiersMap::iterator, bool> ret = cacheSaplingNullifiers.insert(
+            std::pair<CNullifiersMap::iterator, bool> ret = saplingCache.mapNullifiers.insert(
                     std::make_pair(spendDescription.nullifier, CNullifiersCacheEntry()));
             ret.first->second.entered = spent;
             ret.first->second.flags |= CNullifiersCacheEntry::DIRTY;
@@ -559,9 +553,9 @@ void CCoinsViewCache::SetNullifiers(const CTransaction& tx, bool spent) {
 }
 
 uint256 CCoinsViewCache::GetBestAnchor() const {
-    if (hashSaplingAnchor.IsNull())
-        hashSaplingAnchor = base->GetBestAnchor();
-    return hashSaplingAnchor;
+    if (saplingCache.hashBestAnchor.IsNull())
+        saplingCache.hashBestAnchor = base->GetBestAnchor();
+    return saplingCache.hashBestAnchor;
 }
 
 bool CCoinsViewCache::HaveShieldedRequirements(const CTransaction& tx) const

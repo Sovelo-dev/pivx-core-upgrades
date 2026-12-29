@@ -76,9 +76,7 @@ std::vector<uint256> CCoinsViewDB::GetHeadBlocks() const {
 
 bool CCoinsViewDB::BatchWrite(CCoinsMap& mapCoins,
                               const uint256& hashBlock,
-                              const uint256& hashSaplingAnchor,
-                              CAnchorsSaplingMap& mapSaplingAnchors,
-                              CNullifiersMap& mapSaplingNullifiers)
+                              ShieldedCache& sapling)
 {
     CDBBatch batch(CLIENT_VERSION);
     size_t count = 0;
@@ -131,7 +129,7 @@ bool CCoinsViewDB::BatchWrite(CCoinsMap& mapCoins,
     }
 
     // Write Sapling
-    BatchWriteSapling(hashSaplingAnchor, mapSaplingAnchors, mapSaplingNullifiers, batch);
+    BatchWriteSapling(sapling, batch);
 
     // In the last batch, mark the database as consistent with hashBlock again.
     batch.Erase(DB_HEAD_BLOCKS);

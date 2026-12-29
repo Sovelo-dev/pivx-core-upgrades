@@ -5,7 +5,12 @@
 
 #include "test/test_pivx.h"
 
+#include "clientversion.h"
 #include "coins.h"
+#include "crypto/sha256.h"
+#include "streams.h"
+#include "txdb.h"
+#include "util/system.h"
 #include "script/standard.h"
 #include "uint256.h"
 #include "undo.h"
@@ -16,6 +21,9 @@
 
 #include <vector>
 #include <map>
+#include <memory>
+#include <set>
+#include <string>
 
 #include <boost/test/unit_test.hpp>
 
@@ -142,9 +150,7 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    const uint256& hashSaplingAnchor,
-                    CAnchorsSaplingMap& mapSaplingAnchors,
-                    CNullifiersMap& mapSaplingNullifiers)
+                    ShieldedCache& sapling) override
     {
         for (CCoinsMap::iterator it = mapCoins.begin(); it != mapCoins.end(); ) {
             if (it->second.flags & CCoinsCacheEntry::DIRTY) {
@@ -158,13 +164,13 @@ public:
             mapCoins.erase(it++);
         }
 
-        BatchWriteAnchors<SaplingMerkleTree, CAnchorsSaplingMap, CAnchorsSaplingCacheEntry>(mapSaplingAnchors, mapSaplingAnchors_);
-        BatchWriteNullifiers(mapSaplingNullifiers, mapSaplingNullifiers_);
+        BatchWriteAnchors<SaplingMerkleTree, CAnchorsSaplingMap, CAnchorsSaplingCacheEntry>(sapling.mapAnchors, mapSaplingAnchors_);
+        BatchWriteNullifiers(sapling.mapNullifiers, mapSaplingNullifiers_);
 
         if (!hashBlock.IsNull())
             hashBestBlock_ = hashBlock;
-        if (!hashSaplingAnchor.IsNull())
-            hashBestSaplingAnchor_ = hashSaplingAnchor;
+        if (!sapling.hashBestAnchor.IsNull())
+            hashBestSaplingAnchor_ = sapling.hashBestAnchor;
         return true;
     }
 };
@@ -193,12 +199,14 @@ class CCoinsViewCacheTest : public CCoinsViewCache
 public:
     explicit CCoinsViewCacheTest(CCoinsView* base) : CCoinsViewCache(base) {}
 
+    using CCoinsViewCache::AbstractPushAnchor;
+
     void SelfTest() const
     {
         // Manually recompute the dynamic usage of the whole data, and compare it.
         size_t ret = memusage::DynamicUsage(cacheCoins) +
-                     memusage::DynamicUsage(cacheSaplingAnchors) +
-                     memusage::DynamicUsage(cacheSaplingNullifiers);
+                     memusage::DynamicUsage(saplingCache.mapAnchors) +
+                     memusage::DynamicUsage(saplingCache.mapNullifiers);
         size_t count = 0;
         for (const auto& entry : cacheCoins) {
             ret += memusage::DynamicUsage(entry.second.coin);
@@ -218,6 +226,144 @@ template<typename Tree> bool GetAnchorAt(const CCoinsViewCache &cache, const uin
 template<> bool GetAnchorAt(const CCoinsViewCache &cache, const uint256 &rt, SaplingMerkleTree &tree) { return cache.GetSaplingAnchorAt(rt, tree); }
 
 BOOST_FIXTURE_TEST_SUITE(coins_tests, BasicTestingSetup)
+
+namespace {
+// Include trailing bytes that a typed read might ignore.
+struct StoredValue
+{
+    std::vector<unsigned char> bytes;
+    template<typename Stream>
+    void Unserialize(Stream& stream)
+    {
+        bytes.assign(stream.begin(), stream.end());
+    }
+};
+
+class GoldenCoinsDB : public CCoinsViewDB
+{
+public:
+    GoldenCoinsDB() : CCoinsViewDB(1 << 20, true) {}
+
+    void HashRows(CSHA256& hash)
+    {
+        std::unique_ptr<CDBIterator> it(db.NewIterator());
+        for (it->SeekToFirst(); it->Valid(); it->Next()) {
+            const auto key = it->GetKey();
+            StoredValue value;
+            BOOST_REQUIRE(it->GetValue(value));
+            hash.Write(reinterpret_cast<const unsigned char*>(key.data()), key.size());
+            hash.Write(value.bytes.data(), value.bytes.size());
+        }
+    }
+};
+
+CTransaction ShieldedSpend(const uint256& anchor, const uint256& nullifier)
+{
+    CMutableTransaction tx;
+    tx.nVersion = CTransaction::SAPLING;
+    SpendDescription spend;
+    spend.anchor = anchor;
+    spend.nullifier = nullifier;
+    tx.sapData->vShieldedSpend.push_back(spend);
+    return CTransaction(tx);
+}
+}
+
+BOOST_AUTO_TEST_CASE(shielded_cache_golden)
+{
+    GoldenCoinsDB db;
+    CSHA256 hash;
+    SaplingMerkleTree tree;
+    tree.append(uint256S("01"));
+    const auto first = tree.root();
+    const auto kept = ShieldedSpend(first, uint256S("11"));
+    const auto undone = ShieldedSpend(first, uint256S("12"));
+    CCoinsViewCache cache(&db);
+    cache.PushAnchor(tree);
+    tree.append(uint256S("02"));
+    const auto second = tree.root();
+    cache.PushAnchor(tree);
+    BOOST_REQUIRE(cache.HaveShieldedRequirements(kept));
+    cache.SetNullifiers(kept, true);
+    cache.SetNullifiers(undone, true);
+
+    // The old cache counted two 64-byte trees plus the three maps.
+    // Bucket counts and node sizes depend on the standard library.
+    CAnchorsSaplingMap anchors;
+    anchors[first];
+    anchors[second];
+    CNullifiersMap marks;
+    marks[uint256S("11")];
+    marks[uint256S("12")];
+    const auto maps = [&] {
+        return memusage::DynamicUsage(CCoinsMap{}) + memusage::DynamicUsage(anchors) +
+               memusage::DynamicUsage(marks);
+    };
+    BOOST_CHECK_EQUAL(cache.DynamicMemoryUsage(), maps() + 128);
+    cache.SetBestBlock(uint256S("a1"));
+    BOOST_REQUIRE(cache.Flush());
+    db.HashRows(hash);
+    anchors.clear();
+    marks.clear();
+    BOOST_CHECK_EQUAL(cache.DynamicMemoryUsage(), maps());
+    BOOST_CHECK(!cache.HaveShieldedRequirements(kept));
+    BOOST_CHECK(!cache.HaveShieldedRequirements(undone));
+
+    CCoinsViewCache fork(&db);
+    BOOST_REQUIRE(fork.GetBestAnchor() == second);
+    BOOST_CHECK(!fork.HaveShieldedRequirements(kept));
+    fork.PopAnchor(first);
+    fork.SetNullifiers(undone, false);
+    fork.SetBestBlock(uint256S("a2"));
+    BOOST_REQUIRE(fork.Flush());
+    db.HashRows(hash);
+
+    CCoinsViewCache reloaded(&db);
+    BOOST_CHECK(reloaded.GetBestAnchor() == first);
+    BOOST_CHECK(!reloaded.HaveShieldedRequirements(kept));
+    BOOST_CHECK(reloaded.HaveShieldedRequirements(undone));
+    BOOST_CHECK(!reloaded.HaveShieldedRequirements(ShieldedSpend(second, uint256S("12"))));
+    BOOST_CHECK(!reloaded.HaveShieldedRequirements(ShieldedSpend(uint256S("ff"), uint256S("12"))));
+
+    // SHA256 of consecutive key and value bytes in database order at both tips.
+    unsigned char digest[CSHA256::OUTPUT_SIZE];
+    hash.Finalize(digest);
+    BOOST_CHECK_EQUAL(HexStr(digest), "db354144d558a914bcdbc6fdbac93067c65e556288920255557adbc5cda745f4");
+}
+
+BOOST_AUTO_TEST_CASE(shielded_cache_current_root)
+{
+    CCoinsViewTest base;
+    CCoinsViewCacheTest cache(&base);
+    SaplingMerkleTree tree;
+    tree.append(uint256S("03"));
+    cache.PushAnchor(tree);
+
+    // The same tree is new to the other pool even though Sapling has it.
+    ShieldedCache other;
+    const auto currentRoot = SaplingMerkleTree::empty_root();
+    cache.AbstractPushAnchor<SaplingMerkleTree, CAnchorsSaplingMap,
+            CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry>(
+            tree, currentRoot, other.mapAnchors, other.hashBestAnchor);
+    BOOST_CHECK(other.hashBestAnchor == tree.root());
+    BOOST_REQUIRE_EQUAL(other.mapAnchors.count(tree.root()), 1U);
+    BOOST_CHECK(other.mapAnchors.at(tree.root()).entered);
+}
+
+BOOST_AUTO_TEST_CASE(shielded_cache_failed_flush)
+{
+    CCoinsView base; // BatchWrite returns false without consuming either map.
+    CCoinsViewCache cache(&base);
+    SaplingMerkleTree tree;
+    tree.append(uint256S("04"));
+    cache.PushAnchor(tree);
+    cache.SetNullifiers(ShieldedSpend(tree.root(), uint256S("13")), true);
+    BOOST_REQUIRE(!cache.Flush());
+    BOOST_CHECK(cache.GetBestAnchor() == tree.root());
+    SaplingMerkleTree result;
+    BOOST_CHECK(!cache.GetSaplingAnchorAt(tree.root(), result));
+    BOOST_CHECK(!cache.GetNullifier(uint256S("13")));
+}
 
 void checkNullifierCache(const CCoinsViewCache &cache, const TxWithNullifiers &txWithNullifiers, bool shouldBeInCache) {
     // Check if the nullifiers either are or are not in the cache
@@ -1058,9 +1204,8 @@ void WriteCoinsViewEntry(CCoinsView& view, CAmount value, char flags)
 {
     CCoinsMap map;
     InsertCoinsMapEntry(map, value, flags);
-    CAnchorsSaplingMap mapSaplingAnchors;
-    CNullifiersMap mapSaplingNullifiers;
-    view.BatchWrite(map, {}, {}, mapSaplingAnchors, mapSaplingNullifiers);
+    ShieldedCache sapling;
+    view.BatchWrite(map, {}, sapling);
 }
 
 class SingleEntryCacheTest
@@ -1318,6 +1463,238 @@ BOOST_AUTO_TEST_CASE(ccoins_write)
             for (char parent_flags : parent_value == ABSENT ? ABSENT_FLAGS : FLAGS)
                 for (char child_flags : child_value == ABSENT ? ABSENT_FLAGS : CLEAN_FLAGS)
                     CheckWriteCoins(parent_value, child_value, parent_value, parent_flags, child_flags, parent_flags);
+}
+
+namespace {
+
+typedef std::map<std::string, std::string> Rows;
+
+class RowsDB : public CCoinsViewDB
+{
+public:
+    RowsDB() : CCoinsViewDB(1 << 20) {} // on disk, so that it can be opened again
+
+    //! Every row that is not a coin, as raw bytes.
+    Rows ReadRows()
+    {
+        Rows rows;
+        std::unique_ptr<CDBIterator> it(db.NewIterator());
+        for (it->SeekToFirst(); it->Valid(); it->Next()) {
+            CDataStream key = it->GetKey();
+            StoredValue value;
+            BOOST_REQUIRE(it->GetValue(value));
+            const std::string strKey(key.begin(), key.end());
+            if (strKey[0] != 'C') rows[strKey] = std::string(value.bytes.begin(), value.bytes.end());
+        }
+        return rows;
+    }
+};
+
+class OpenCache : public CCoinsViewCache
+{
+public:
+    explicit OpenCache(CCoinsView* base) : CCoinsViewCache(base) {}
+    using CCoinsViewCache::AbstractPushAnchor;
+    using CCoinsViewCache::saplingCache;
+};
+
+struct TestBlock
+{
+    uint256 id;
+    SaplingMerkleTree tree;
+    uint256 root;
+    std::vector<uint256> marks;
+};
+
+std::string Bytes(const uint256& hash) { return std::string(hash.begin(), hash.end()); }
+
+CTransaction Spend(const uint256& anchor, const std::vector<uint256>& marks)
+{
+    CMutableTransaction tx;
+    tx.nVersion = CTransaction::SAPLING;
+    for (const uint256& mark : marks) {
+        SpendDescription spend;
+        spend.anchor = anchor;
+        spend.nullifier = mark;
+        tx.sapData->vShieldedSpend.push_back(spend);
+    }
+    return CTransaction(tx);
+}
+
+//! The rows that a chain must leave behind, written down without the cache or the database code.
+Rows ExpectedRows(const std::vector<TestBlock>& chain)
+{
+    Rows rows;
+    for (const TestBlock& block : chain) {
+        if (block.root != SaplingMerkleTree::empty_root()) {
+            CDataStream ss(SER_DISK, CLIENT_VERSION);
+            ss << block.tree;
+            rows["Z" + Bytes(block.root)] = std::string(ss.begin(), ss.end());
+        }
+        for (const uint256& mark : block.marks) rows["S" + Bytes(mark)] = std::string(1, '\x01');
+    }
+    rows["z"] = Bytes(chain.back().root);
+    rows["B"] = Bytes(chain.back().id);
+    return rows;
+}
+
+} // namespace
+
+// Connect and disconnect random blocks through two caches, with partial batches and
+// with a database that is closed and opened again. A plain list of blocks is the judge.
+BOOST_AUTO_TEST_CASE(shielded_cache_follows_the_chain)
+{
+    SetDataDir("coins_shielded");
+    ClearDatadirCache();
+    gArgs.ForceSetArg("-dbbatchsize", "1"); // each coin is a partial write
+
+    std::unique_ptr<RowsDB> db(new RowsDB());
+    std::unique_ptr<CCoinsViewCache> tip(new CCoinsViewCache(db.get()));
+
+    std::vector<TestBlock> chain(1);
+    chain[0].id = InsecureRand256();
+    chain[0].root = SaplingMerkleTree::empty_root();
+    std::vector<TestBlock> undone;
+    std::vector<uint256> seenRoots{chain[0].root};
+    std::vector<uint256> seenMarks{InsecureRand256()};
+    int nRestarts = 0, nBack = 0, nAgain = 0;
+
+    for (int i = 0; i < 400; i++) {
+        CCoinsViewCache view(tip.get());
+        if (chain.size() > 1 && InsecureRandRange(5) < 2) {
+            // Disconnect.
+            const TestBlock block = chain.back();
+            chain.pop_back();
+            view.SpendCoin(COutPoint(block.id, 0));
+            view.SetNullifiers(Spend(chain.back().root, block.marks), false);
+            view.PopAnchor(chain.back().root);
+            view.SetBestBlock(chain.back().id);
+            undone.push_back(block);
+            nBack++;
+        } else {
+            // Connect: the block that was just taken back, or a new one.
+            TestBlock block;
+            if (!undone.empty() && InsecureRandBool()) {
+                block = undone.back();
+                undone.pop_back();
+                nAgain++;
+            } else {
+                undone.clear();
+                block.id = InsecureRand256();
+                block.tree = chain.back().tree;
+                for (int n = InsecureRandRange(3); n > 0; n--) block.tree.append(InsecureRand256());
+                block.root = block.tree.root();
+                seenRoots.push_back(block.root);
+                // A mark that a disconnect set free may be used again, by another block.
+                const uint256 old = seenMarks[InsecureRandRange(seenMarks.size())];
+                if (view.HaveShieldedRequirements(Spend(chain.back().root, {old}))) block.marks.push_back(old);
+                if (InsecureRandBool()) {
+                    block.marks.push_back(InsecureRand256());
+                    seenMarks.push_back(block.marks.back());
+                }
+            }
+            const CTransaction tx = Spend(chain.back().root, block.marks);
+            BOOST_REQUIRE(view.HaveShieldedRequirements(tx));
+            view.SetNullifiers(tx, true);
+            BOOST_REQUIRE(block.marks.empty() || !view.HaveShieldedRequirements(tx));
+            view.AddCoin(COutPoint(block.id, 0), Coin(CTxOut(1, CScript() << OP_TRUE), chain.size(), false, false), false);
+            view.PushAnchor(block.tree);
+            view.SetBestBlock(block.id);
+            chain.push_back(block);
+        }
+        // Sometimes work is thrown away, as for a block that turns out to be bad.
+        if (InsecureRandRange(8) == 0) {
+            CCoinsViewCache bad(&view);
+            SaplingMerkleTree tree = chain.back().tree;
+            tree.append(InsecureRand256());
+            bad.PushAnchor(tree);
+            const uint256 mark = InsecureRand256();
+            bad.SetNullifiers(Spend(chain.back().root, {mark}), true);
+            seenRoots.push_back(tree.root());
+            seenMarks.push_back(mark);
+        }
+        BOOST_REQUIRE(view.Flush());
+
+        if (InsecureRandRange(6) == 0) {
+            BOOST_REQUIRE(tip->Flush());
+            BOOST_REQUIRE(db->ReadRows() == ExpectedRows(chain));
+            if (InsecureRandBool()) {
+                tip.reset();
+                db.reset();
+                db.reset(new RowsDB());
+                tip.reset(new CCoinsViewCache(db.get()));
+                BOOST_REQUIRE(db->ReadRows() == ExpectedRows(chain));
+                nRestarts++;
+            }
+        }
+
+        std::set<uint256> roots{SaplingMerkleTree::empty_root()}, marks;
+        for (const TestBlock& block : chain) {
+            roots.insert(block.root);
+            marks.insert(block.marks.begin(), block.marks.end());
+        }
+        BOOST_REQUIRE(tip->GetBestAnchor() == chain.back().root);
+        BOOST_REQUIRE(tip->GetBestBlock() == chain.back().id);
+        for (int n = 0; n < 10; n++) {
+            const uint256& root = seenRoots[InsecureRandRange(seenRoots.size())];
+            const uint256& mark = seenMarks[InsecureRandRange(seenMarks.size())];
+            SaplingMerkleTree tree;
+            BOOST_REQUIRE_EQUAL(tip->GetSaplingAnchorAt(root, tree), roots.count(root) == 1);
+            if (roots.count(root)) BOOST_REQUIRE(tree.root() == root);
+            BOOST_REQUIRE_EQUAL(tip->GetNullifier(mark), marks.count(mark) == 1);
+            BOOST_REQUIRE_EQUAL(tip->HaveShieldedRequirements(Spend(root, {mark})), roots.count(root) && !marks.count(mark));
+            BOOST_REQUIRE(!tip->HaveShieldedRequirements(Spend(InsecureRand256(), {mark})));
+        }
+        if (!undone.empty()) BOOST_REQUIRE(!tip->HaveCoin(COutPoint(undone.back().id, 0)));
+        if (chain.size() > 1) BOOST_REQUIRE(tip->HaveCoin(COutPoint(chain.back().id, 0)));
+    }
+    // The random way must have met the cases that matter.
+    BOOST_CHECK(nRestarts > 0);
+    BOOST_CHECK(nBack > 0);
+    BOOST_CHECK(nAgain > 0);
+
+    tip.reset();
+    db.reset();
+    gArgs.ForceSetArg("-dbbatchsize", std::to_string(nDefaultDbBatchSize));
+}
+
+// A root of another pool must never become a root of Sapling, in no cache and in no database.
+BOOST_AUTO_TEST_CASE(shielded_cache_pools_stay_apart)
+{
+    SetDataDir("coins_apart");
+    ClearDatadirCache();
+    CCoinsViewDB db(1 << 20, true);
+    OpenCache cache(&db);
+    SaplingMerkleTree sapling, foreign;
+    sapling.append(InsecureRand256());
+    foreign.append(InsecureRand256());
+    cache.PushAnchor(sapling);
+
+    const auto push = [&](const SaplingMerkleTree& tree, ShieldedCache& pool) {
+        const uint256 current = pool.hashBestAnchor;
+        cache.AbstractPushAnchor<SaplingMerkleTree, CAnchorsSaplingMap, CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry>(
+                tree, current, pool.mapAnchors, pool.hashBestAnchor);
+    };
+    ShieldedCache other;
+    push(foreign, other);
+    push(foreign, other); // the same root again changes nothing
+    BOOST_CHECK(other.hashBestAnchor == foreign.root());
+    BOOST_CHECK_EQUAL(other.mapAnchors.size(), 1U);
+    BOOST_CHECK(other.mapNullifiers.empty());
+
+    const auto check = [&](const CCoinsViewCache& view) {
+        SaplingMerkleTree tree;
+        BOOST_CHECK(view.GetBestAnchor() == sapling.root());
+        BOOST_CHECK(view.GetSaplingAnchorAt(sapling.root(), tree));
+        BOOST_CHECK(!view.GetSaplingAnchorAt(foreign.root(), tree));
+        BOOST_CHECK(!view.HaveShieldedRequirements(Spend(foreign.root(), {InsecureRand256()})));
+    };
+    BOOST_CHECK_EQUAL(cache.saplingCache.mapAnchors.size(), 1U);
+    check(cache);
+    cache.SetBestBlock(InsecureRand256());
+    BOOST_REQUIRE(cache.Flush());
+    check(cache);
+    check(CCoinsViewCache(&db));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

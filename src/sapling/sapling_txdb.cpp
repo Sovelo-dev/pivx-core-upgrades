@@ -76,14 +76,11 @@ void BatchWriteAnchors(CDBBatch& batch, Map& mapToUse, const char& dbChar)
     LogPrint(BCLog::COINDB, "Committed %u changed sapling anchors (out of %u) to coin database...\n", (unsigned int)changed, (unsigned int)count);
 }
 
-bool CCoinsViewDB::BatchWriteSapling(const uint256& hashSaplingAnchor,
-                              CAnchorsSaplingMap& mapSaplingAnchors,
-                              CNullifiersMap& mapSaplingNullifiers,
-                              CDBBatch& batch) {
+bool CCoinsViewDB::BatchWriteSapling(ShieldedCache& sapling, CDBBatch& batch) {
 
-    ::BatchWriteAnchors<CAnchorsSaplingMap, CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry, SaplingMerkleTree>(batch, mapSaplingAnchors, DB_SAPLING_ANCHOR);
-    ::BatchWriteNullifiers(batch, mapSaplingNullifiers, DB_SAPLING_NULLIFIER);
-    if (!hashSaplingAnchor.IsNull())
-        batch.Write(DB_BEST_SAPLING_ANCHOR, hashSaplingAnchor);
+    ::BatchWriteAnchors<CAnchorsSaplingMap, CAnchorsSaplingMap::iterator, CAnchorsSaplingCacheEntry, SaplingMerkleTree>(batch, sapling.mapAnchors, DB_SAPLING_ANCHOR);
+    ::BatchWriteNullifiers(batch, sapling.mapNullifiers, DB_SAPLING_NULLIFIER);
+    if (!sapling.hashBestAnchor.IsNull())
+        batch.Write(DB_BEST_SAPLING_ANCHOR, sapling.hashBestAnchor);
     return true;
 }

@@ -174,6 +174,13 @@ struct CNullifiersCacheEntry
 typedef std::unordered_map<uint256, CAnchorsSaplingCacheEntry, SaltedIdHasher> CAnchorsSaplingMap;
 typedef std::unordered_map<uint256, CNullifiersCacheEntry, SaltedIdHasher> CNullifiersMap;
 
+struct ShieldedCache
+{
+    uint256 hashBestAnchor;
+    CAnchorsSaplingMap mapAnchors;
+    CNullifiersMap mapNullifiers;
+};
+
 typedef std::unordered_map<COutPoint, CCoinsCacheEntry, SaltedOutpointHasher> CCoinsMap;
 
 /** Cursor for iterating over CoinsView state */
@@ -217,12 +224,10 @@ public:
     virtual std::vector<uint256> GetHeadBlocks() const;
 
     //! Do a bulk modification (multiple Coin changes + BestBlock change).
-    //! The passed mapCoins can be modified.
+    //! The coin and shielded maps may be consumed.
     virtual bool BatchWrite(CCoinsMap& mapCoins,
                             const uint256& hashBlock,
-                            const uint256& hashSaplingAnchor,
-                            CAnchorsSaplingMap& mapSaplingAnchors,
-                            CNullifiersMap& mapSaplingNullifiers);
+                            ShieldedCache& sapling);
 
     //! Get a cursor to iterate over the whole state
     virtual CCoinsViewCursor* Cursor() const;
@@ -263,9 +268,7 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    const uint256& hashSaplingAnchor,
-                    CAnchorsSaplingMap& mapSaplingAnchors,
-                    CNullifiersMap& mapSaplingNullifiers) override;
+                    ShieldedCache& sapling) override;
 
     // Sapling
     bool GetSaplingAnchorAt(const uint256 &rt, SaplingMerkleTree &tree) const override;
@@ -289,12 +292,9 @@ protected:
     mutable uint256 hashBlock;
     mutable CCoinsMap cacheCoins;
 
-    // Sapling
-    mutable uint256 hashSaplingAnchor;
-    mutable CAnchorsSaplingMap cacheSaplingAnchors;
-    mutable CNullifiersMap cacheSaplingNullifiers;
+    mutable ShieldedCache saplingCache;
 
-    /* Cached dynamic memory usage for the inner Coin objects. */
+    /* Cached dynamic memory usage for coins and anchor trees. */
     mutable size_t cachedCoinsUsage;
 
 public:
@@ -310,7 +310,7 @@ public:
     bool GetNullifier(const uint256 &nullifier) const override;
     uint256 GetBestAnchor() const override;
 
-    // Adds the tree to mapSaplingAnchors
+    // Adds the tree to the Sapling anchor map
     // and sets the current commitment root to this root.
     template<typename Tree> void PushAnchor(const Tree &tree);
 
@@ -335,9 +335,7 @@ public:
 
     bool BatchWrite(CCoinsMap& mapCoins,
                     const uint256& hashBlock,
-                    const uint256& hashSaplingAnchor,
-                    CAnchorsSaplingMap& mapSaplingAnchors,
-                    CNullifiersMap& mapSaplingNullifiers) override;
+                    ShieldedCache& sapling) override;
 
     /**
      * Check if we have the given utxo already loaded in this cache.
@@ -420,18 +418,22 @@ private:
     template<typename Tree, typename Cache, typename CacheEntry>
     void AbstractPopAnchor(
             const uint256 &newrt,
+            const uint256 &currentRoot,
             Cache &cacheAnchors,
             uint256 &hash
     );
 
+protected:
     //! Generalized interface for pushing anchors
     template<typename Tree, typename Cache, typename CacheIterator, typename CacheEntry>
     void AbstractPushAnchor(
             const Tree &tree,
+            const uint256 &currentRoot,
             Cache &cacheAnchors,
             uint256 &hash
     );
 
+private:
     //! Interface for bringing an anchor into the cache.
     template<typename Tree>
     void BringBestAnchorIntoCache(
