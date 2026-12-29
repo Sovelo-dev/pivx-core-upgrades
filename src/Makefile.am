@@ -179,6 +179,7 @@ BITCOIN_CORE_H = \
   consensus/params.h \
   consensus/upgrades.h \
   primitives/block.h \
+  primitives/poolpart.h \
   primitives/transaction.h \
   core_io.h \
   cuckoocache.h \
@@ -555,6 +556,7 @@ libbitcoin_common_a_SOURCES = \
   consensus/merkle.cpp \
   key_io.cpp \
   primitives/block.cpp \
+  primitives/poolpart.cpp \
   primitives/transaction.cpp \
   core_read.cpp \
   core_write.cpp \
@@ -747,6 +749,7 @@ if BUILD_BITCOIN_LIBS
 include_HEADERS = script/bitcoinconsensus.h
 libbitcoinconsensus_la_SOURCES = \
   arith_uint256.cpp \
+  primitives/poolpart.cpp \
   primitives/transaction.cpp \
   crypto/hmac_sha512.cpp \
   crypto/scrypt.cpp \

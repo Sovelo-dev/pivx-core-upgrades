@@ -10,6 +10,7 @@ In this test we connect to one node over p2p, and test tx requests.
 from test_framework.blocktools import create_block, create_coinbase, create_transaction
 from test_framework.messages import (
     COIN,
+    ser_compact_size,
     COutPoint,
     CTransaction,
     CTxIn,
@@ -79,6 +80,29 @@ class InvalidTxRequestTest(PivxTestFramework):
 
         self.log.info("Mature the block.")
         self.nodes[0].generate(100)
+
+        self.log.info("Reject version 4 with and without the pool fields")
+        class OldLayout(CTransaction):
+            def serialize_without_witness(self):
+                # Omit the branch and empty part count.
+                return super().serialize_without_witness()[:-5]
+
+        old = OldLayout()
+        old.nVersion = 4
+        old.vin = [CTxIn(outpoint=COutPoint(block1.vtx[0].sha256, 0))]
+        old.vout = [CTxOut(nValue=50 * COIN - 12000, scriptPubKey=CScript([OP_TRUE]))]
+        old.rehash()
+        node.p2p.send_txs_and_test([old], node, success=False, reject_reason="end of data")
+
+        current = CTransaction(old)
+        current.nPoolBranch = 0x32564950
+        data = b"\x01" + bytes(820) + b"\x03" + bytes(40)
+        data += ser_compact_size(4992) + bytes(4992 + 64 + 64)
+        current.vPoolParts = [(4, 0, data)]
+        current.rehash()
+        node.p2p.send_txs_and_test([current], node, success=False,
+                                   reject_reason="Transaction version (4) too high")
+        assert_equal(node.getblockcount(), 101)
 
         # Transaction will be rejected with code 16 (REJECT_INVALID)
         # and we get disconnected immediately

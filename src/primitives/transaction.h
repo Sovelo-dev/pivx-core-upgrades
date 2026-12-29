@@ -11,6 +11,7 @@
 #include "memusage.h"
 #include "netaddress.h"
 #include "optional.h"
+#include "primitives/poolpart.h"
 #include "script/script.h"
 #include "serialize.h"
 #include "uint256.h"
@@ -197,12 +198,13 @@ struct CMutableTransaction;
 
 /**
  * Transaction serialization format:
- * - int32_t nVersion
+ * - int16_t nVersion, nType
  * - std::vector<CTxIn> vin
  * - std::vector<CTxOut> vout
  * - uint32_t nLockTime
  * - Optional<SaplingTxData> sapData
  * - Optional<std::vector<uint8_t>> extraPayload
+ * - Version 4 only: uint32_t nPoolBranch, std::vector<PoolPart> vPoolParts
  */
 template<typename Stream, typename TxType>
 inline void UnserializeTransaction(TxType& tx, Stream& s) {
@@ -220,6 +222,12 @@ inline void UnserializeTransaction(TxType& tx, Stream& s) {
             s >> tx.extraPayload;
         }
     }
+    if (tx.IsPoolsVersion()) {
+        s >> tx.nPoolBranch >> tx.vPoolParts;
+    } else {
+        tx.nPoolBranch = 0;
+        tx.vPoolParts.clear();
+    }
 }
 
 template<typename Stream, typename TxType>
@@ -235,6 +243,9 @@ inline void SerializeTransaction(const TxType& tx, Stream& s) {
             s << tx.extraPayload;
         }
     }
+    if (tx.IsPoolsVersion()) {
+        s << tx.nPoolBranch << tx.vPoolParts;
+    }
 }
 
 /** The basic transaction that is broadcasted on the network and contained in
@@ -247,7 +258,8 @@ public:
     enum TxVersion: int16_t {
         LEGACY      = 1,
         SAPLING     = 3,
-        TOOHIGH
+        POOLS       = 4,
+        TOOHIGH     = 4
     };
 
     /** Transaction types */
@@ -274,6 +286,10 @@ public:
     const uint32_t nLockTime;
     Optional<SaplingTxData> sapData{SaplingTxData()}; // Future: Don't initialize it by default
     Optional<std::vector<uint8_t>> extraPayload{nullopt};     // only available for special transaction types
+
+    uint32_t nPoolBranch{0};
+    std::vector<PoolPart> vPoolParts;
+    bool IsPoolsVersion() const { return nVersion == POOLS; }
 
     /** Construct a CTransaction that qualifies as IsNull() */
     CTransaction();
@@ -414,6 +430,10 @@ struct CMutableTransaction
     uint32_t nLockTime;
     Optional<SaplingTxData> sapData{SaplingTxData()}; // Future: Don't initialize it by default
     Optional<std::vector<uint8_t>> extraPayload{nullopt};
+
+    uint32_t nPoolBranch{0};
+    std::vector<PoolPart> vPoolParts;
+    bool IsPoolsVersion() const { return nVersion == CTransaction::POOLS; }
 
     CMutableTransaction();
     CMutableTransaction(const CTransaction& tx);

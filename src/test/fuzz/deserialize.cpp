@@ -81,7 +81,14 @@ void AssertEqualAfterSerializeDeserialize(const T& obj)
 void test_one_input(std::vector<uint8_t> buffer)
 {
     try {
-#if ADDR_INFO_DESERIALIZE
+#if POOLPART_DESERIALIZE
+        PoolPart part;
+        DeserializeFromFuzzingInput(buffer, part);
+        const auto copy = Deserialize<PoolPart>(Serialize(part));
+        assert(copy.nPool == part.nPool && copy.nVariant == part.nVariant && copy.data == part.data);
+        std::string reason;
+        IronwoodView::Parse(part.data, COIN, reason);
+#elif ADDR_INFO_DESERIALIZE
         CAddrInfo addr_info;
         DeserializeFromFuzzingInput(buffer, addr_info);
 #elif BLOCK_FILE_INFO_DESERIALIZE

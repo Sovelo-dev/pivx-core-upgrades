@@ -91,7 +91,8 @@ std::string CTxOut::ToString() const
 }
 
 CMutableTransaction::CMutableTransaction() : nVersion(CTransaction::CURRENT_VERSION), nType(CTransaction::TxType::NORMAL), nLockTime(0) {}
-CMutableTransaction::CMutableTransaction(const CTransaction& tx) : vin(tx.vin), vout(tx.vout), nVersion(tx.nVersion), nType(tx.nType), nLockTime(tx.nLockTime), sapData(tx.sapData), extraPayload(tx.extraPayload) {}
+CMutableTransaction::CMutableTransaction(const CTransaction& tx) : vin(tx.vin), vout(tx.vout), nVersion(tx.nVersion), nType(tx.nType), nLockTime(tx.nLockTime), sapData(tx.sapData), extraPayload(tx.extraPayload),
+    nPoolBranch(tx.nPoolBranch), vPoolParts(tx.vPoolParts) {}
 
 uint256 CMutableTransaction::GetHash() const
 {
@@ -105,13 +106,16 @@ uint256 CTransaction::ComputeHash() const
 
 size_t CTransaction::DynamicMemoryUsage() const
 {
-    return memusage::RecursiveDynamicUsage(vin) + memusage::RecursiveDynamicUsage(vout);
+    return memusage::RecursiveDynamicUsage(vin) + memusage::RecursiveDynamicUsage(vout)
+        + memusage::RecursiveDynamicUsage(vPoolParts);
 }
 
 /* For backward compatibility, the hash is initialized to 0. TODO: remove the need for this default constructor entirely. */
 CTransaction::CTransaction() : vin(), vout(), nVersion(CTransaction::CURRENT_VERSION), nType(TxType::NORMAL), nLockTime(0), hash() {}
-CTransaction::CTransaction(const CMutableTransaction &tx) : vin(tx.vin), vout(tx.vout), nVersion(tx.nVersion), nType(tx.nType), nLockTime(tx.nLockTime), sapData(tx.sapData), extraPayload(tx.extraPayload), hash(ComputeHash()) {}
-CTransaction::CTransaction(CMutableTransaction &&tx) : vin(std::move(tx.vin)), vout(std::move(tx.vout)), nVersion(tx.nVersion), nType(tx.nType), nLockTime(tx.nLockTime), sapData(tx.sapData), extraPayload(tx.extraPayload), hash(ComputeHash()) {}
+CTransaction::CTransaction(const CMutableTransaction &tx) : vin(tx.vin), vout(tx.vout), nVersion(tx.nVersion), nType(tx.nType), nLockTime(tx.nLockTime), sapData(tx.sapData), extraPayload(tx.extraPayload),
+    nPoolBranch(tx.nPoolBranch), vPoolParts(tx.vPoolParts), hash(ComputeHash()) {}
+CTransaction::CTransaction(CMutableTransaction &&tx) : vin(std::move(tx.vin)), vout(std::move(tx.vout)), nVersion(tx.nVersion), nType(tx.nType), nLockTime(tx.nLockTime), sapData(tx.sapData), extraPayload(tx.extraPayload),
+    nPoolBranch(tx.nPoolBranch), vPoolParts(std::move(tx.vPoolParts)), hash(ComputeHash()) {}
 
 bool CTransaction::HasZerocoinSpendInputs() const
 {
@@ -221,6 +225,9 @@ std::string CTransaction::ToString() const
     }
     if (IsSpecialTx()) {
         ss << ", extraPayload.size=" << extraPayload->size();
+    }
+    if (IsPoolsVersion()) {
+        ss << ", nPoolBranch=" << nPoolBranch << ", vPoolParts.size=" << vPoolParts.size();
     }
     ss << ")\n";
     for (const auto& in : vin)

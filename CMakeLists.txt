@@ -463,6 +463,7 @@ set(COMMON_SOURCES
         ./src/consensus/merkle.cpp
         ./src/consensus/zerocoin_verify.cpp
         ./src/primitives/block.cpp
+        ./src/primitives/poolpart.cpp
         ./src/primitives/transaction.cpp
         ./src/core_read.cpp
         ./src/core_write.cpp

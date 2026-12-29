@@ -146,6 +146,7 @@ BASE_SCRIPTS= [
     'wallet_autocombine.py',                    # ~ 49 sec
     'mining_v5_upgrade.py',                     # ~ 48 sec
     'p2p_timeouts.py',
+    'p2p_pool_version_block.py',
     'p2p_mempool.py',                           # ~ 46 sec
     'rpc_named_arguments.py',                   # ~ 45 sec
     'interface_rpc.py',

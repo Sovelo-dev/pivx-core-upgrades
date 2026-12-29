@@ -444,7 +444,7 @@ class CTxOut:
 
 class CTransaction:
     __slots__ = ("hash", "nLockTime", "nVersion", "sha256", "vin", "vout",
-                 "sapData")
+                 "sapData", "nPoolBranch", "vPoolParts")
 
     def __init__(self, tx=None):
         if tx is None:
@@ -452,6 +452,8 @@ class CTransaction:
             self.vin = []
             self.vout = []
             self.sapData = b""
+            self.nPoolBranch = 0
+            self.vPoolParts = []
             self.nLockTime = 0
             self.sha256 = None
             self.hash = None
@@ -461,6 +463,8 @@ class CTransaction:
             self.vout = copy.deepcopy(tx.vout)
             self.nLockTime = tx.nLockTime
             self.sapData = tx.sapData
+            self.nPoolBranch = tx.nPoolBranch
+            self.vPoolParts = copy.deepcopy(tx.vPoolParts)
             self.sha256 = tx.sha256
             self.hash = tx.hash
 
@@ -471,6 +475,13 @@ class CTransaction:
         self.nLockTime = struct.unpack("<I", f.read(4))[0]
         if self.nVersion >= 2:
             self.sapData = deser_string(f)
+        self.nPoolBranch = 0
+        self.vPoolParts = []
+        if self.nVersion == 4:
+            self.nPoolBranch = struct.unpack("<I", f.read(4))[0]
+            for _ in range(deser_compact_size(f)):
+                pool, variant = struct.unpack("<BB", f.read(2))
+                self.vPoolParts.append((pool, variant, deser_string(f)))
         self.sha256 = None
         self.hash = None
 
@@ -482,6 +493,11 @@ class CTransaction:
         r += struct.pack("<I", self.nLockTime)
         if self.nVersion >= 2:
             r += ser_string(self.sapData)
+        if self.nVersion == 4:
+            r += struct.pack("<I", self.nPoolBranch)
+            r += ser_compact_size(len(self.vPoolParts))
+            for pool, variant, data in self.vPoolParts:
+                r += struct.pack("<BB", pool, variant) + ser_string(data)
         return r
 
     # Regular serialization is with witness -- must explicitly
