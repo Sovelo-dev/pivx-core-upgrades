@@ -21,7 +21,7 @@
 
 /* -- Helper static functions -- */
 
-static bool CheckService(const CService& addr, CValidationState& state)
+static bool CheckService(const CService& addr, const CBlockIndex* pindexPrev, CValidationState& state)
 {
     if (!addr.IsValid()) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-ipaddr");
@@ -40,8 +40,9 @@ static bool CheckService(const CService& addr, CValidationState& state)
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-ipaddr-port");
     }
 
-    // !TODO: add support for IPv6 and Tor
-    if (!addr.IsIPv4()) {
+    if (addr.IsIPv4()) return true;
+    if (!addr.IsIPv6() || (pindexPrev && !Params().GetConsensus().NetworkUpgradeActive(
+            pindexPrev->nHeight + 1, Consensus::UPGRADE_MN_ADDRESSES))) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-ipaddr");
     }
 
@@ -117,7 +118,7 @@ static bool CheckProRegTx(const CTransaction& tx, const CBlockIndex* pindexPrev,
 
     // It's allowed to set addr to 0, which will put the MN into PoSe-banned state and require a ProUpServTx to be issues later
     // If any of both is set, it must be valid however
-    if (pl.addr != CService() && !CheckService(pl.addr, state)) {
+    if (pl.addr != CService() && !CheckService(pl.addr, pindexPrev, state)) {
         // pass the state returned by the function above
         return false;
     }
@@ -211,7 +212,7 @@ static bool CheckProUpServTx(const CTransaction& tx, const CBlockIndex* pindexPr
         return false;
     }
 
-    if (!CheckService(pl.addr, state)) {
+    if (!CheckService(pl.addr, pindexPrev, state)) {
         // pass the state returned by the function above
         return false;
     }

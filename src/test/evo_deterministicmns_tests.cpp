@@ -143,11 +143,12 @@ static CMutableTransaction CreateProRegTx(Optional<COutPoint> optCollateralOut,
                                           const CKey& ownerKey,
                                           const CBLSPublicKey& operatorPubKey,
                                           uint16_t operatorReward = 0,
-                                          bool fInvalidCollateral = false)
+                                          bool fInvalidCollateral = false,
+                                          const std::string& host = "1.1.1.1")
 {
     ProRegPL pl;
     pl.collateralOutpoint = (optCollateralOut ? *optCollateralOut : COutPoint(UINT256_ZERO, 0));
-    pl.addr = LookupNumeric("1.1.1.1", port);
+    pl.addr = LookupNumeric(host, port);
     pl.keyIDOwner = ownerKey.GetPubKey().GetID();
     pl.pubKeyOperator = operatorPubKey;
     pl.keyIDVoting = ownerKey.GetPubKey().GetID();
@@ -168,14 +169,15 @@ static CMutableTransaction CreateProRegTx(Optional<COutPoint> optCollateralOut,
     return tx;
 }
 
-static CMutableTransaction CreateProUpServTx(SimpleUTXOMap& utxos, const uint256& proTxHash, const CBLSSecretKey& operatorKey, int port, const CScript& scriptOperatorPayout, const CKey& coinbaseKey)
+static CMutableTransaction CreateProUpServTx(SimpleUTXOMap& utxos, const uint256& proTxHash, const CBLSSecretKey& operatorKey, int port, const CScript& scriptOperatorPayout, const CKey& coinbaseKey,
+                                              const std::string& host = "1.1.1.1")
 {
     CAmount change;
     auto inputs = SelectUTXOs(utxos, 1 * COIN, change);
 
     ProUpServPL pl;
     pl.proTxHash = proTxHash;
-    pl.addr = LookupNumeric("1.1.1.1", port);
+    pl.addr = LookupNumeric(host, port);
     pl.scriptOperatorPayout = scriptOperatorPayout;
 
     CMutableTransaction tx;
@@ -316,6 +318,70 @@ static void CheckPayments(const std::map<uint256, int>& mp, size_t mapSize, int 
 }
 
 BOOST_AUTO_TEST_SUITE(deterministicmns_tests)
+
+BOOST_FIXTURE_TEST_CASE(protx_ipv6, TestChain400Setup)
+{
+    auto utxos = BuildSimpleUtxoMap(coinbaseTxns);
+    const int start = chainActive.Height() + 4;
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_V6_0, start - 2);
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_MN_ADDRESSES, start);
+    CreateAndProcessBlock({}, coinbaseKey);
+
+    const auto op = GetRandomBLSKey();
+    const auto first = CreateProRegTx(nullopt, utxos, 1000, GenerateRandomAddress(), coinbaseKey,
+                                      GetRandomKey(), op.GetPublicKey());
+    CreateAndProcessBlock({first}, coinbaseKey);
+    BOOST_REQUIRE(deterministicMNManager->GetListAtChainTip().HasMN(first.GetHash()));
+
+    auto registration = [&](const std::string& host, int port) {
+        return CreateProRegTx(nullopt, utxos, port, GenerateRandomAddress(), coinbaseKey,
+                              GetRandomKey(), GetRandomBLSKey().GetPublicKey(), 0, false, host);
+    };
+    auto update = [&](const std::string& host, int port) {
+        return CreateProUpServTx(utxos, first.GetHash(), op, port, CScript(), coinbaseKey, host);
+    };
+    auto check = [](const CTransaction& tx, const CBlockIndex* prev, const std::string& reason) {
+        CValidationState state;
+        const bool valid = WITH_LOCK(cs_main, return CheckSpecialTx(tx, prev, pcoinsTip.get(), state); );
+        BOOST_CHECK_EQUAL(valid, reason.empty());
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), reason);
+    };
+
+    const std::string ipv6 = "2606:4700:4700::1111";
+    const auto reg = registration(ipv6, 1001);
+    const auto up = update(ipv6, 1001);
+    check(reg, nullptr, "");
+    check(up, nullptr, "");
+    const int mainPort = CreateChainParams(CBaseChainParams::MAIN)->GetDefaultPort();
+    for (int height : {start - 1, start}) {
+        const auto* prev = chainActive.Tip();
+        BOOST_REQUIRE_EQUAL(prev->nHeight + 1, height);
+        const std::string expected = height < start ? "bad-protx-ipaddr" : "";
+        check(reg, prev, expected);
+        check(up, prev, expected);
+        check(registration(ipv6, mainPort), prev, "bad-protx-ipaddr-port");
+        check(update(ipv6, mainPort), prev, "bad-protx-ipaddr-port");
+        for (const auto* host : {"1.1.1.1", "::ffff:1.1.1.1"}) {
+            check(registration(host, 1001), prev, "");
+            check(update(host, 1001), prev, "");
+        }
+        for (const auto* host : {"5wyqrzbvrdsumnok.onion",
+                                 "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion"}) {
+            BOOST_REQUIRE(LookupNumeric(host, 1001).IsTor());
+            check(registration(host, 1001), prev, "bad-protx-ipaddr");
+            check(update(host, 1001), prev, "bad-protx-ipaddr");
+        }
+        if (height < start) CreateAndProcessBlock({}, coinbaseKey);
+    }
+
+    CreateAndProcessBlock({reg}, coinbaseKey);
+    BOOST_REQUIRE(deterministicMNManager->GetListAtChainTip().HasMN(reg.GetHash()));
+    check(up, chainActive.Tip(), "bad-protx-dup-addr");
+    check(registration(ipv6, 1001), chainActive.Tip(), "bad-protx-dup-IP-address");
+
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_MN_ADDRESSES, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_V6_0, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+}
 
 BOOST_FIXTURE_TEST_CASE(dip3_protx, TestChain400Setup)
 {

@@ -72,7 +72,7 @@ public:
     std::string GetStatus() const;
     bool IsReady() const { return state == MASTERNODE_READY; }
 
-    static bool IsValidNetAddr(const CService& addrIn);
+    static bool IsValidNetAddr(const CService& addrIn, int nHeight);
 };
 
 // Responsible for initializing the masternode

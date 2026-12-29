@@ -12,6 +12,7 @@
 #include "masternodeconfig.h"
 #include "masternodeman.h"
 #include "messagesigner.h"
+#include "net.h"
 #include "netbase.h"
 #include "protocol.h"
 #include "tiertwo/net_masternodes.h"
@@ -21,7 +22,7 @@
 // Keep track of the active Masternode
 CActiveDeterministicMasternodeManager* activeMasternodeManager{nullptr};
 
-static bool GetLocalAddress(CService& addrRet)
+static bool GetLocalAddress(CService& addrRet, int nHeight)
 {
     // First try to find whatever our own local address is known internally.
     // Addresses could be specified via 'externalip' or 'bind' option, discovered via UPnP
@@ -30,7 +31,11 @@ static bool GetLocalAddress(CService& addrRet)
     CNetAddr addrDummyPeer;
     bool fFound{false};
     if (LookupHost("8.8.8.8", addrDummyPeer, false)) {
-        fFound = GetLocal(addrRet, &addrDummyPeer) && CActiveDeterministicMasternodeManager::IsValidNetAddr(addrRet);
+        fFound = GetLocal(addrRet, &addrDummyPeer) && CActiveDeterministicMasternodeManager::IsValidNetAddr(addrRet, nHeight);
+    }
+    // A higher-scored onion address can hide IPv6 from the IPv4 peer.
+    if (!fFound && LookupHost("2001:4860:4860::8888", addrDummyPeer, false)) {
+        fFound = GetLocal(addrRet, &addrDummyPeer) && CActiveDeterministicMasternodeManager::IsValidNetAddr(addrRet, nHeight);
     }
     if (!fFound && Params().IsRegTestNet()) {
         if (Lookup("127.0.0.1", addrRet, GetListenPort(), false)) {
@@ -39,9 +44,9 @@ static bool GetLocalAddress(CService& addrRet)
     }
     if (!fFound) {
         // If we have some peers, let's try to find our local address from one of them
-        g_connman->ForEachNodeContinueIf([&fFound, &addrRet](CNode* pnode) {
+        g_connman->ForEachNodeContinueIf([&fFound, &addrRet, nHeight](CNode* pnode) {
             if (pnode->addr.IsIPv4())
-                fFound = GetLocal(addrRet, &pnode->addr) && CActiveDeterministicMasternodeManager::IsValidNetAddr(addrRet);
+                fFound = GetLocal(addrRet, &pnode->addr) && CActiveDeterministicMasternodeManager::IsValidNetAddr(addrRet, nHeight);
             return !fFound;
         });
     }
@@ -122,9 +127,10 @@ void CActiveDeterministicMasternodeManager::Init(const CBlockIndex* pindexTip)
         return;
     }
 
-    if (!GetLocalAddress(info.service)) {
+    const int nHeight = pindexTip->nHeight + 1;
+    if (!GetLocalAddress(info.service, nHeight)) {
         state = MASTERNODE_ERROR;
-        strError = "Can't detect valid external address. Please consider using the externalip configuration option if problem persists. Make sure to use IPv4 address only.";
+        strError = "Can't detect valid external address. Please consider using the externalip configuration option if problem persists. Make sure to use an IPv4 address, or IPv6 after its start height.";
         LogPrintf("%s ERROR: %s\n", __func__, strError);
         return;
     }
@@ -144,10 +150,17 @@ void CActiveDeterministicMasternodeManager::Init(const CBlockIndex* pindexTip)
 
     LogPrintf("%s: proTxHash=%s, proTx=%s\n", __func__, dmn->proTxHash.ToString(), dmn->ToString());
 
-    if (info.service != dmn->pdmnState->addr) {
+    // Local discovery prefers IPv4 even when we registered our IPv6 address.
+    const CService& registered = dmn->pdmnState->addr;
+    if (info.service != registered && registered.IsIPv6() && IsValidNetAddr(registered, nHeight) &&
+        (IsLocal(registered) || (Params().IsRegTestNet() && registered.IsLocal() && registered.GetPort() == GetListenPort()))) {
+        info.service = registered;
+    }
+
+    if (info.service != registered) {
         state = MASTERNODE_ERROR;
         strError = strprintf("Local address %s does not match the address from ProTx (%s)",
-                             info.service.ToStringIPPort(), dmn->pdmnState->addr.ToStringIPPort());
+                             info.service.ToStringIPPort(), registered.ToStringIPPort());
         LogPrintf("%s ERROR: %s\n", __func__, strError);
         return;
     }
@@ -228,10 +241,12 @@ void CActiveDeterministicMasternodeManager::UpdatedBlockTip(const CBlockIndex* p
     }
 }
 
-bool CActiveDeterministicMasternodeManager::IsValidNetAddr(const CService& addrIn)
+bool CActiveDeterministicMasternodeManager::IsValidNetAddr(const CService& addrIn, int nHeight)
 {
-    // TODO: check IPv6 and TOR addresses
-    return Params().IsRegTestNet() || (addrIn.IsIPv4() && IsReachable(addrIn) && addrIn.IsRoutable());
+    if (Params().IsRegTestNet()) return true;
+    if (!IsReachable(addrIn) || !addrIn.IsRoutable()) return false;
+    return addrIn.IsIPv4() || (addrIn.IsIPv6() && Params().GetConsensus().NetworkUpgradeActive(
+            nHeight, Consensus::UPGRADE_MN_ADDRESSES));
 }
 
 
