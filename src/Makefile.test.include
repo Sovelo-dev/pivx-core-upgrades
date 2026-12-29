@@ -45,6 +45,7 @@ TEST_BINARY=test/test_pivx$(EXEEXT)
 
 JSON_TEST_FILES = \
   test/data/pos_rules.json \
+  test/data/rust_answers.json \
   test/data/script_tests.json \
   test/data/base58_keys_valid.json \
   test/data/sig_canonical.json \
@@ -179,6 +180,7 @@ SAPLING_TESTS =\
     test/librust/sapling_proof_cache_tests.cpp \
     test/librust/sapling_keystore_tests.cpp \
     test/librust/zip32_tests.cpp \
+    test/librust/rust_answers_tests.cpp \
     test/librust/merkletree_tests.cpp \
     test/librust/transaction_builder_tests.cpp
 

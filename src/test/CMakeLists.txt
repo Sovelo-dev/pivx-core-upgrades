@@ -3,6 +3,7 @@ set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 set(JSON_TEST_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/data/pos_rules.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/data/rust_answers.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/script_tests.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/base58_keys_valid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/sig_canonical.json
@@ -109,6 +110,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_proof_cache_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_keystore_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/zip32_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/librust/rust_answers_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/wallet_zkeys_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/merkletree_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/transaction_builder_tests.cpp
