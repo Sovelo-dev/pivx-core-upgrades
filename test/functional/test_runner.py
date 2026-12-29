@@ -94,6 +94,9 @@ BASE_SCRIPTS= [
     'feature_proxy.py',                         # ~ 138 sec
     'rpc_rawtransaction.py',                    # ~ 134 sec
     'p2p_invalid_messages.py',                  # ~ 132 sec
+    'feature_easier_wins.py',
+    'feature_easier_wins_reorg.py',
+    'feature_easier_wins_blocks.py',
     'mining_pos_reorg.py',                      # ~ 128 sec
     'rpc_bind.py --nonloopback',                # ~ 126 sec
     'feature_uacomment.py',                     # ~ 125 sec

@@ -2,6 +2,7 @@ CMAKE_MINIMUM_REQUIRED(VERSION 3.14)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 set(JSON_TEST_FILES
+        ${CMAKE_CURRENT_SOURCE_DIR}/data/pos_rules.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/script_tests.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/base58_keys_valid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/sig_canonical.json
@@ -179,6 +180,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/util_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/validation_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sha256compress_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/pos_rules_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/upgrades_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/validation_block_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/zerocoindb_tests.cpp

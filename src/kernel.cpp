@@ -9,6 +9,7 @@
 
 #include "legacy/stakemodifier.h"
 #include "policy/policy.h"
+#include "pow.h"
 #include "script/interpreter.h"
 #include "stakeinput.h"
 #include "util/system.h"
@@ -25,6 +26,8 @@
  * @param[in]   nTimeTx         time of the kernel block
  */
 CStakeKernel::CStakeKernel(const CBlockIndex* const pindexPrev, CStakeInput* stakeInput, unsigned int nBits, int nTimeTx):
+    nHeight(pindexPrev->nHeight + 1),
+    nGap(static_cast<uint32_t>(nTimeTx) - pindexPrev->GetBlockTime()),
     stakeUniqueness(stakeInput->GetUniqueness()),
     nTime(nTimeTx),
     nBits(nBits),
@@ -53,9 +56,19 @@ uint256 CStakeKernel::GetHash() const
     return Hash(ss.begin(), ss.end());
 }
 
+bool CStakeKernel::WinsWithLimit(const arith_uint256& ticket, const arith_uint256& limit, CAmount value)
+{
+    // Compare without forming a weighted target larger than 256 bits.
+    return !limit.IsNull() && value >= 100 && ticket / limit < arith_uint256(value / 100);
+}
+
 // Check that the kernel hash meets the target required
 bool CStakeKernel::CheckKernelHash(bool fSkipLog) const
 {
+    if (EasierWinsActive(nHeight)) {
+        return WinsWithLimit(UintToArith256(GetHash()), WinningLimit(nBits, nHeight, nGap), stakeValue);
+    }
+
     // Get weighted target
     arith_uint256 bnTarget;
     bnTarget.SetCompact(nBits);

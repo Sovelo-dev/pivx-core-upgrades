@@ -138,17 +138,58 @@ bool CheckProofOfWork(uint256 hash, unsigned int nBits)
     return true;
 }
 
-arith_uint256 GetBlockProof(const CBlockIndex& block)
+int EaseSteps(int64_t nGap)
+{
+    if (nGap <= 600) return 0;
+    if (nGap > 1680) return 10;
+    return 1 + (nGap - 601) / 120;
+}
+
+bool EasierWinsActive(int nHeight)
+{
+    const auto& consensus = Params().GetConsensus();
+    return consensus.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_EASIER_WINS) &&
+           consensus.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_POS);
+}
+
+arith_uint256 WinningLimit(unsigned int nBits, int nHeight, int64_t nGap)
 {
     arith_uint256 bnTarget;
     bool fNegative;
     bool fOverflow;
-    bnTarget.SetCompact(block.nBits, &fNegative, &fOverflow);
+    bnTarget.SetCompact(nBits, &fNegative, &fOverflow);
     if (fNegative || fOverflow || bnTarget.IsNull())
         return ARITH_UINT256_ZERO;
+    const int steps = EaseSteps(nGap);
+    if (steps == 0 || !EasierWinsActive(nHeight)) return bnTarget;
+    if (bnTarget.bits() + steps > 256) return ~ARITH_UINT256_ZERO;
+    return bnTarget << steps;
+}
+
+static arith_uint256 BlockProof(const CBlockIndex& block, int64_t gap)
+{
+    const auto bnTarget = WinningLimit(block.nBits, block.nHeight, gap);
+    if (bnTarget.IsNull()) return ARITH_UINT256_ZERO;
+    if (bnTarget == ~ARITH_UINT256_ZERO) return ARITH_UINT256_ONE;
     // We need to compute 2**256 / (bnTarget+1), but we can't represent 2**256
     // as it's too large for a uint256. However, as 2**256 is at least as large
     // as bnTarget+1, it is equal to ((2**256 - bnTarget - 1) / (bnTarget+1)) + 1,
     // or ~bnTarget / (nTarget+1) + 1.
     return (~bnTarget / (bnTarget + 1)) + 1;
+}
+
+arith_uint256 GetBlockProof(const CBlockIndex& block)
+{
+    return BlockProof(block, block.pprev ? block.GetBlockTime() - block.pprev->GetBlockTime() : 0);
+}
+
+arith_uint256 GetBlockProofNoEase(const CBlockIndex& block)
+{
+    return BlockProof(block, 0);
+}
+
+bool IsMuchMoreWork(const arith_uint256& workFar, const arith_uint256& workNear,
+                    const CBlockIndex& block, unsigned int nBlocks)
+{
+    return workFar > workNear + GetBlockProofNoEase(block) * nBlocks;
 }

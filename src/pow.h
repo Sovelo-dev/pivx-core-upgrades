@@ -27,6 +27,12 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
 
 /** Check whether a block hash satisfies the proof-of-work requirement specified by nBits */
 bool CheckProofOfWork(uint256 hash, unsigned int nBits);
+int EaseSteps(int64_t nGap);
+bool EasierWinsActive(int nHeight);
+arith_uint256 WinningLimit(unsigned int nBits, int nHeight, int64_t nGap);
 arith_uint256 GetBlockProof(const CBlockIndex& block);
+arith_uint256 GetBlockProofNoEase(const CBlockIndex& block);
+bool IsMuchMoreWork(const arith_uint256& workFar, const arith_uint256& workNear,
+                    const CBlockIndex& block, unsigned int nBlocks);
 
 #endif // PIVX_POW_H

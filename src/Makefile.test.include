@@ -44,6 +44,7 @@ TEST_SRCDIR = test
 TEST_BINARY=test/test_pivx$(EXEEXT)
 
 JSON_TEST_FILES = \
+  test/data/pos_rules.json \
   test/data/script_tests.json \
   test/data/base58_keys_valid.json \
   test/data/sig_canonical.json \
@@ -164,6 +165,7 @@ BITCOIN_TESTS =\
   test/univalue_tests.cpp \
   test/util_tests.cpp \
   test/sha256compress_tests.cpp \
+  test/pos_rules_tests.cpp \
   test/upgrades_tests.cpp \
   test/validation_block_tests.cpp \
   test/zerocoindb_tests.cpp

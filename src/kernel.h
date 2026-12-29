@@ -28,7 +28,11 @@ public:
     // Check that the kernel hash meets the target required
     bool CheckKernelHash(bool fSkipLog = false) const;
 
+    static bool WinsWithLimit(const arith_uint256& ticket, const arith_uint256& limit, CAmount value);
+
 private:
+    int nHeight;
+    int64_t nGap;
     // kernel message hashed
     CDataStream stakeModifier{CDataStream(SER_GETHASH, 0)};
     int nTimeBlockFrom{0};
