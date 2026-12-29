@@ -50,6 +50,7 @@ JSON_TEST_FILES = \
   test/data/sig_noncanonical.json \
   test/data/base58_encode_decode.json \
   test/data/base58_keys_invalid.json \
+  test/data/poolstake_rules.json \
   test/data/tx_invalid.json \
   test/data/tx_valid.json \
   test/data/sighash.json \
@@ -134,6 +135,7 @@ BITCOIN_TESTS =\
   test/net_quorums_tests.cpp \
   test/pmt_tests.cpp \
   test/policyestimator_tests.cpp \
+  test/poolstake_tests.cpp \
   test/prevector_tests.cpp \
   test/raii_event_tests.cpp \
   test/random_tests.cpp \

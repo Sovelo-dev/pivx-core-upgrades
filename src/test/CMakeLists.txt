@@ -8,6 +8,7 @@ set(JSON_TEST_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/data/sig_noncanonical.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/base58_encode_decode.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/base58_keys_invalid.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/data/poolstake_rules.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/tx_invalid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/tx_valid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/sighash.json
@@ -148,6 +149,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/net_quorums_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/pmt_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/policyestimator_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/poolstake_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/prevector_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/raii_event_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/random_tests.cpp

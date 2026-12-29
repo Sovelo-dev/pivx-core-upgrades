@@ -255,6 +255,7 @@ set(SERVER_SOURCES
         ./src/blocksignature.cpp
         ./src/chain.cpp
         ./src/checkpoints.cpp
+        ./src/consensus/poolstake.cpp
         ./src/consensus/tx_verify.cpp
         ./src/flatfile.cpp
         ./src/httprpc.cpp

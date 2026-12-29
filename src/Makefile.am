@@ -173,6 +173,7 @@ BITCOIN_CORE_H = \
   compressor.h \
   consensus/consensus.h \
   consensus/merkle.h \
+  consensus/poolstake.h \
   consensus/validation.h \
   consensus/tx_verify.h \
   consensus/zerocoin_verify.h \
@@ -365,6 +366,7 @@ libbitcoin_server_a_SOURCES = \
   chain.cpp \
   checkpoints.cpp \
   consensus/params.cpp \
+  consensus/poolstake.cpp \
   consensus/tx_verify.cpp \
   flatfile.cpp \
   consensus/zerocoin_verify.cpp \
