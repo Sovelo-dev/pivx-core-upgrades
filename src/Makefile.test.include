@@ -169,6 +169,7 @@ SAPLING_TESTS =\
     test/librust/pedersen_hash_tests.cpp \
     test/librust/noteencryption_tests.cpp \
     test/librust/sapling_note_tests.cpp \
+    test/librust/sapling_proof_cache_tests.cpp \
     test/librust/sapling_keystore_tests.cpp \
     test/librust/zip32_tests.cpp \
     test/librust/merkletree_tests.cpp \

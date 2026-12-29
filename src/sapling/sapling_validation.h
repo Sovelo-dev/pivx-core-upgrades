@@ -8,8 +8,26 @@
 
 #include "chainparams.h"
 
+#include <stdint.h>
+#include <utility>
+
 class CTransaction;
 class CValidationState;
+
+/** Default for -maxshieldcachesize, in MiB. 0 means off. */
+static const int64_t DEFAULT_MAX_SHIELD_CACHE_SIZE = 0;
+/** Maximum for -maxshieldcachesize, in MiB. One MiB holds 32768 entries. */
+static const int64_t MAX_MAX_SHIELD_CACHE_SIZE = 64;
+
+/**
+ * Set up the memory of shielded transactions whose proofs and signatures were already verified.
+ * To be called in AppInitMain/BasicTestingSetup, before any transaction is checked.
+ * A further call (only done by tests) forgets all entries and resets the counters.
+ */
+void InitShieldProofCache();
+
+/** Number of hits (first) and misses (second) since InitShieldProofCache. Both stay 0 when the memory is off. */
+std::pair<uint64_t, uint64_t> ShieldProofCacheStats();
 
 namespace SaplingValidation {
 

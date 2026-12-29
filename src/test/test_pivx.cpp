@@ -24,6 +24,7 @@
 #include "rpc/server.h"
 #include "rpc/register.h"
 #include "pow.h"
+#include "sapling/sapling_validation.h"
 #include "script/sigcache.h"
 #include "spork.h"
 #include "sporkdb.h"
@@ -86,6 +87,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
     BLSInit();
     SetupEnvironment();
     InitSignatureCache();
+    InitShieldProofCache();
     fCheckBlockIndex = true;
     SelectParams(chainName);
     SeedInsecureRand();

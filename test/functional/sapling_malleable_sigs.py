@@ -20,7 +20,7 @@ class MalleableSigsTest(PivxTestFramework):
 
     def set_test_params(self):
         self.num_nodes = 1
-        saplingUpgrade = ['-nuparams=v5_shield:201']
+        saplingUpgrade = ['-nuparams=v5_shield:201', '-maxshieldcachesize=4']
         self.extra_args = [saplingUpgrade]
 
     def run_test(self):

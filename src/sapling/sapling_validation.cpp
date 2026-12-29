@@ -6,12 +6,99 @@
 #include "sapling/sapling_validation.h"
 
 #include "consensus/consensus.h" // for MAX_BLOCK_SIZE_CURRENT
+#include "crypto/sha256.h"
+#include "cuckoocache.h"
+#include "hash.h" // for SerializeHash()
+#include "random.h"
 #include "script/interpreter.h" // for SigHash
+#include "script/sigcache.h" // for SignatureCacheHasher
 #include "consensus/validation.h" // for CValidationState
 #include "util/system.h" // for error()
 #include "consensus/upgrades.h" // for CurrentEpochBranchId()
 
 #include <librustzcash.h>
+
+#include <algorithm>
+#include <atomic>
+
+#include <boost/thread/locks.hpp>
+#include <boost/thread/shared_mutex.hpp>
+
+namespace {
+/**
+ * Memory of shielded transactions whose proofs and signatures are valid, to avoid
+ * verifying them twice (once when accepted into the memory pool, and again in the block).
+ * Built like CSignatureCache in script/sigcache.cpp. Refusals are never stored.
+ */
+class CShieldProofCache
+{
+private:
+    //! Entries are SHA256(nonce || transaction hash || signature hash). The transaction hash is
+    //! computed from the current bytes, including the proofs and the signatures. The stored id
+    //! (CTransaction::GetHash) is not used: it does not follow a later change of sapData.
+    uint256 nonce;
+    typedef CuckooCache::cache<uint256, SignatureCacheHasher> map_type;
+    map_type setValid;
+    boost::shared_mutex cs_cache;
+    //! Only written by Setup, before any other thread uses the cache
+    bool fEnabled{false};
+    std::atomic<uint64_t> nHits{0};
+    std::atomic<uint64_t> nMisses{0};
+
+public:
+    //! Returns the number of elements that can be stored (0 = off)
+    uint32_t Setup(size_t nBytes)
+    {
+        boost::unique_lock<boost::shared_mutex> lock(cs_cache);
+        // A new nonce makes the entries of an earlier setup unreachable
+        GetRandBytes(nonce.begin(), 32);
+        nHits = 0;
+        nMisses = 0;
+        fEnabled = nBytes > 0;
+        return fEnabled ? setValid.setup_bytes(nBytes) : 0;
+    }
+
+    bool IsEnabled() const { return fEnabled; }
+
+    uint256 ComputeEntry(const uint256& txhash, const uint256& sighash) const
+    {
+        uint256 entry;
+        CSHA256().Write(nonce.begin(), 32).Write(txhash.begin(), 32).Write(sighash.begin(), 32).Finalize(entry.begin());
+        return entry;
+    }
+
+    bool Get(const uint256& entry)
+    {
+        boost::shared_lock<boost::shared_mutex> lock(cs_cache);
+        // Never erase on a hit: after a chain switch the transaction can be checked again
+        const bool fFound = setValid.contains(entry, false);
+        ++(fFound ? nHits : nMisses);
+        return fFound;
+    }
+
+    void Set(const uint256& entry)
+    {
+        boost::unique_lock<boost::shared_mutex> lock(cs_cache);
+        setValid.insert(entry);
+    }
+
+    std::pair<uint64_t, uint64_t> Stats() const { return {nHits.load(), nMisses.load()}; }
+};
+
+static CShieldProofCache shieldProofCache;
+} // namespace
+
+void InitShieldProofCache()
+{
+    const int64_t nMiB = std::min(std::max((int64_t)0, gArgs.GetArg("-maxshieldcachesize", DEFAULT_MAX_SHIELD_CACHE_SIZE)), MAX_MAX_SHIELD_CACHE_SIZE);
+    const uint32_t nElems = shieldProofCache.Setup((size_t)nMiB << 20);
+    LogPrintf("Using %d MiB for shield proof cache, able to store %u elements\n", nMiB, nElems);
+}
+
+std::pair<uint64_t, uint64_t> ShieldProofCacheStats()
+{
+    return shieldProofCache.Stats();
+}
 
 namespace SaplingValidation {
 
@@ -177,6 +264,15 @@ bool ContextualCheckTransaction(
                              REJECT_INVALID, "error-computing-signature-hash");
         }
 
+        // Skip the proofs and signatures if this node has already verified them for this very
+        // transaction. They do not depend on the chain. All other checks always run.
+        const bool fUseCache = shieldProofCache.IsEnabled();
+        uint256 cacheEntry;
+        if (fUseCache) {
+            cacheEntry = shieldProofCache.ComputeEntry(SerializeHash(tx), dataToBeSigned);
+            if (shieldProofCache.Get(cacheEntry)) return true;
+        }
+
         // Sapling verification process
         auto ctx = librustzcash_sapling_verification_ctx_init();
 
@@ -227,6 +323,9 @@ bool ContextualCheckTransaction(
         }
 
         librustzcash_sapling_verification_ctx_free(ctx);
+
+        // Everything was verified: remember it
+        if (fUseCache) shieldProofCache.Set(cacheEntry);
     }
     return true;
 }
