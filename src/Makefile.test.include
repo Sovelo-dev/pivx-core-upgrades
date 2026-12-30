@@ -146,6 +146,7 @@ BITCOIN_TESTS =\
   test/reverselock_tests.cpp \
   test/rpc_tests.cpp \
   test/sanity_tests.cpp \
+  test/saplingtreestate_review_tests.cpp \
   test/scheduler_tests.cpp \
   test/script_P2SH_tests.cpp \
   test/script_poolstake_tests.cpp \

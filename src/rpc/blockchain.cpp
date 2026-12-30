@@ -19,6 +19,7 @@
 #include "policy/feerate.h"
 #include "policy/policy.h"
 #include "rpc/server.h"
+#include "sapling/sapling_core_write.h"
 #include "script/descriptor.h"
 #include "sync.h"
 #include "txdb.h"
@@ -247,6 +248,60 @@ UniValue getbestsaplinganchor(const JSONRPCRequest& request)
             HelpExampleCli("getbestsaplinganchor", "") + HelpExampleRpc("getbestsaplinganchor", ""));
 
     return pcoinsTip->GetBestAnchor().ToString();
+}
+
+UniValue getsaplingtreestate(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 1)
+        throw std::runtime_error(
+            "getsaplingtreestate hash_or_height\n"
+            "\nReturns the Sapling note tree after an active chain block from v5_shield onward.\n"
+            "\nArguments\n"
+            "1. hash_or_height (string or number, required) A 64-digit hexadecimal block hash\n"
+            "   or a decimal block height from 0 to the tip, as text or an integer.\n"
+            "\nResult (clients must ignore unknown fields)\n"
+            "{\n"
+            "  \"hash\"       (string) Block hash\n"
+            "  \"height\"     (numeric) Block height\n"
+            "  \"time\"       (numeric) Block time in Unix seconds\n"
+            "  \"finalroot\"  (string) Sapling root as shown by getblock\n"
+            "  \"finalstate\" (string) Hex-encoded serialized Sapling tree (000000 if empty)\n"
+            "}\n"
+            "\nExamples\n" +
+            HelpExampleCli("getsaplingtreestate", "3000000") +
+            HelpExampleRpc("getsaplingtreestate", "3000000"));
+
+    const UniValue& arg = request.params[0];
+    const std::string& value = arg.getValStr();
+    const bool byHash = arg.isStr() && value.size() == 64 && IsHex(value);
+    int32_t height = 0;
+    if (!byHash && ((!arg.isStr() && !arg.isNum()) ||
+                    value.find_first_not_of("0123456789") != std::string::npos ||
+                    !ParseInt32(value, &height)))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected a block hash or non-negative integer height");
+
+    LOCK(cs_main);
+    const CBlockIndex* block = byHash ? LookupBlockIndex(uint256S(value)) : chainActive[height];
+    if (!block) {
+        if (byHash) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Block height out of range");
+    }
+    if (!chainActive.Contains(block))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Block is not in the active chain");
+    if (!Params().GetConsensus().NetworkUpgradeActive(block->nHeight, Consensus::UPGRADE_V5_0))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Block predates v5_shield");
+
+    SaplingMerkleTree tree;
+    if (!pcoinsTip->GetSaplingAnchorAt(block->hashFinalSaplingRoot, tree))
+        throw JSONRPCError(RPC_DATABASE_ERROR, "Sapling tree not found for active chain block");
+
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("hash", block->GetBlockHash().GetHex());
+    result.pushKV("height", block->nHeight);
+    result.pushKV("time", block->GetBlockTime());
+    result.pushKV("finalroot", block->hashFinalSaplingRoot.GetHex());
+    result.pushKV("finalstate", EncodeHexSaplingTree(tree));
+    return result;
 }
 
 UniValue getbestchainlock(const JSONRPCRequest& request)
@@ -1702,6 +1757,7 @@ static const CRPCCommand commands[] =
   //  --------------------- ------------------------  -----------------------  ------ --------
     { "blockchain",         "getbestblockhash",       &getbestblockhash,       true,  {} },
     { "blockchain",         "getbestsaplinganchor",   &getbestsaplinganchor,   true,  {} },
+    { "blockchain",         "getsaplingtreestate",    &getsaplingtreestate,    true,  {"hash_or_height"} },
     { "blockchain",         "getblock",               &getblock,               true,  {"blockhash","verbose|verbosity"} },
     { "blockchain",         "getblockchaininfo",      &getblockchaininfo,      true,  {} },
     { "blockchain",         "getbestchainlock",       &getbestchainlock,       true,  {} },

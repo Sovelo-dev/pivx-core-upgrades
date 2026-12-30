@@ -7,7 +7,11 @@
 #define PIVX_SAPLING_SAPLING_CORE_WRITE_H
 
 #include "primitives/transaction.h"
+#include "sapling/incrementalmerkletree.h"
+#include <string>
 #include <univalue.h>
+
+std::string EncodeHexSaplingTree(const SaplingMerkleTree& tree);
 
 // Format Sapling tx information in json.
 void TxSaplingToJSON(const CTransaction& tx, UniValue& entry);

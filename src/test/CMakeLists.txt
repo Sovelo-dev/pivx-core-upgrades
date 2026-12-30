@@ -161,6 +161,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/reverselock_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rpc_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sanity_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/saplingtreestate_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scheduler_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/script_P2SH_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/script_poolstake_tests.cpp

@@ -20,6 +20,7 @@
 #include "streams.h"
 
 #include "sapling/incrementalmerkletree.h"
+#include "sapling/sapling_core_write.h"
 #include "sapling/sapling_util.h"
 
 #include "json_test_vectors.h"
@@ -132,6 +133,25 @@ BOOST_AUTO_TEST_CASE(SaplingVectors) {
             witness_ser_tests,
             path_tests
     );
+}
+
+BOOST_AUTO_TEST_CASE(sapling_tree_state_roundtrip)
+{
+    SaplingMerkleTree tree;
+    BOOST_CHECK_EQUAL(EncodeHexSaplingTree(tree), "000000");
+
+    const UniValue commitments = read_json(MAKE_STRING(json_tests::merkle_commitments_sapling));
+    for (size_t i = 0; i < 7; ++i)
+        tree.append(uint256S(commitments[i].get_str()));
+
+    const std::string encoded = EncodeHexSaplingTree(tree);
+    BOOST_REQUIRE(IsHex(encoded));
+    CDataStream stream(ParseHex(encoded), SER_NETWORK, PROTOCOL_VERSION);
+    SaplingMerkleTree decoded;
+    stream >> decoded;
+    BOOST_CHECK(stream.empty());
+    BOOST_CHECK_EQUAL(decoded.size(), tree.size());
+    BOOST_CHECK(decoded.root() == tree.root());
 }
 
 BOOST_AUTO_TEST_CASE(emptyroots) {

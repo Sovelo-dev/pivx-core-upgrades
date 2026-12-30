@@ -6,6 +6,15 @@
 #include "sapling/sapling_core_write.h"
 #include "utilstrencodings.h"
 #include "utilmoneystr.h"
+#include "streams.h"
+#include "version.h"
+
+std::string EncodeHexSaplingTree(const SaplingMerkleTree& tree)
+{
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << tree;
+    return HexStr(stream);
+}
 
 static UniValue TxShieldedSpendsToJSON(const CTransaction& tx) {
     UniValue vdesc(UniValue::VARR);
