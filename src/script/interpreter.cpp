@@ -13,6 +13,8 @@
 #include "pubkey.h"
 #include "script/script.h"
 
+#include <limits>
+
 
 typedef std::vector<unsigned char> valtype;
 
@@ -1173,6 +1175,55 @@ uint256 GetShieldedOutputsHash(const CTransaction& txTo) {
     return ss.GetHash();
 }
 
+// Ironwood action digests from Zcash ZIP 229 and ZIP 244 (MIT).
+uint256 GetPoolPartsHash(const CTransaction& tx)
+{
+    static constexpr unsigned char POOL[] = "PIVXPoolPartHash";
+    static constexpr unsigned char COMPACT[] = "ZTxIdIrnActCH_v6";
+    static constexpr unsigned char MEMOS[] = "ZTxIdIrnActMH_v6";
+    static constexpr unsigned char NONCOMPACT[] = "ZTxIdIrnActNH_v6";
+    static constexpr unsigned char IRONWOOD[] = "ZTxIdIronwd_H_v6";
+
+    // Signing is independent of network parameters. Leave network money
+    // limits to validation. Never index a malformed part in a script worker.
+    std::string reason;
+    if (!CheckPoolParts(tx, std::numeric_limits<CAmount>::max(), reason)) {
+        // A personal string of its own: a serialized list can have the same
+        // bytes as the input of the digest below.
+        static constexpr unsigned char MALFORMED[] = "PIVXPoolPartsBad";
+        CBLAKE2bWriter raw(SER_GETHASH, 0, MALFORMED);
+        raw << tx.vPoolParts;
+        return raw.GetHash();
+    }
+
+    const auto& part = tx.vPoolParts.front();
+    const auto data = MakeSpan(part.data);
+    CBLAKE2bWriter compact(SER_GETHASH, 0, COMPACT);
+    CBLAKE2bWriter memos(SER_GETHASH, 0, MEMOS);
+    CBLAKE2bWriter noncompact(SER_GETHASH, 0, NONCOMPACT);
+    // CheckPoolParts requires a one-byte count followed by 820-byte actions.
+    size_t offset = 1;
+    for (size_t i = 0; i < data[0]; ++i, offset += 820) {
+        const auto action = data.subspan(offset, 820);
+        const auto enc = action.subspan(160, 580);
+        compact << action.subspan(32, 32)  // mark
+                << action.subspan(96, 64)  // commitment and ephemeral key
+                << enc.subspan(0, 52);
+        memos << enc.subspan(52, 512);
+        noncompact << action.subspan(0, 32)  // cv
+                   << action.subspan(64, 32) // rk
+                   << enc.subspan(564, 16)
+                   << action.subspan(740, 80); // out
+    }
+    CBLAKE2bWriter ironwood(SER_GETHASH, 0, IRONWOOD);
+    ironwood << compact.GetHash() << memos.GetHash() << noncompact.GetHash()
+             << data.subspan(offset, 9); // flags and signed balance
+    // PIVX also signs the anchor because it determines stake age.
+    CBLAKE2bWriter pool(SER_GETHASH, 0, POOL);
+    pool << part.nPool << part.nVariant << ironwood.GetHash() << data.subspan(offset + 9, 32);
+    return pool.GetHash();
+}
+
 } // anon namespace
 
 PrecomputedTransactionData::PrecomputedTransactionData(const CTransaction& txTo)
@@ -1180,6 +1231,7 @@ PrecomputedTransactionData::PrecomputedTransactionData(const CTransaction& txTo)
     hashPrevouts = GetPrevoutHash(txTo);
     hashSequence = GetSequenceHash(txTo);
     hashOutputs = GetOutputsHash(txTo);
+    if (txTo.IsPoolsVersion()) hashPoolParts = GetPoolPartsHash(txTo);
     if (txTo.sapData) {
         hashShieldedSpends = GetShieldedSpendsHash(txTo);
         hashShieldedOutputs = GetShieldedOutputsHash(txTo);
@@ -1234,8 +1286,7 @@ uint256 SignatureHash(const CScript& scriptCode, const CTransaction& txTo, unsig
             }
         }
 
-        // todo: complete branch id with the active network upgrade
-        uint32_t leConsensusBranchId = htole32(0);
+        const uint32_t leConsensusBranchId = htole32(txTo.IsPoolsVersion() ? txTo.nPoolBranch : 0);
         unsigned char personalization[16] = {};
         memcpy(personalization, "PIVXSigHash", 12);
         memcpy(personalization+12, &leConsensusBranchId, 4);
@@ -1258,6 +1309,10 @@ uint256 SignatureHash(const CScript& scriptCode, const CTransaction& txTo, unsig
             ss << hashShieldedOutputs;
             // Sapling value balance
             ss << txTo.sapData->valueBalance;
+        }
+
+        if (txTo.IsPoolsVersion()) {
+            ss << (cache ? cache->hashPoolParts : GetPoolPartsHash(txTo));
         }
 
         if (nIn != NOT_AN_INPUT) {

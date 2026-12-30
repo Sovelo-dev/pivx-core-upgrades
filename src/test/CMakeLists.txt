@@ -14,6 +14,7 @@ set(JSON_TEST_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/data/tx_invalid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/tx_valid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/sighash.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/data/sighash_v4.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/specialtx_valid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/specialtx_invalid.json
         ${CMAKE_CURRENT_SOURCE_DIR}/data/merkle_roots_sapling.json
@@ -169,6 +170,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/script_P2CS_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/serialize_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sighash_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/sighash_v4_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sigopcount_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/skiplist_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sync_tests.cpp
