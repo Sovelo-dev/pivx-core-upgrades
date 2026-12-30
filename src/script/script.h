@@ -189,6 +189,7 @@ enum opcodetype
     // cold staking
     OP_CHECKCOLDSTAKEVERIFY_LOF = 0xd1,     // last output free for masternode/budget payments
     OP_CHECKCOLDSTAKEVERIFY = 0xd2,
+    OP_CHECKPOOLSTAKEVERIFY = 0xd3,
 
     // exchange address, NOP but identifies as an address not allowing private outputs
     OP_EXCHANGEADDR = 0xe0,
@@ -636,6 +637,7 @@ public:
     bool IsPayToScriptHash() const;
     bool IsPayToColdStaking() const;
     bool IsPayToColdStakingLOF() const;
+    bool IsPayToPoolStake() const;
     bool IsPayToExchangeAddress() const;
     bool StartsWithOpcode(const opcodetype opcode) const;
     bool IsZerocoinMint() const;

@@ -6,6 +6,7 @@
 
 from io import BytesIO
 
+from test_framework.address import keyhash_to_p2pkh
 from test_framework.messages import CTransaction
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import assert_equal, hex_str_to_bytes
@@ -104,6 +105,17 @@ class DecodeScriptTest(PivxTestFramework):
         # lock until block 500,000
         rpc_result = self.nodes[0].decodescript('63' + push_public_key + 'ad670320a107b17568' + push_public_key + 'ac')
         assert_equal('OP_IF ' + public_key + ' OP_CHECKSIGVERIFY OP_ELSE 500000 OP_CHECKLOCKTIMEVERIFY OP_DROP OP_ENDIF ' + public_key + ' OP_CHECKSIG', rpc_result['asm'])
+
+        # 7) Visible pool stake. The staking address comes first.
+        owner_hash = '22' * 20
+        script = '76a97b63d314' + public_key_hash + '6714' + owner_hash + '6888ac'
+        rpc_result = self.nodes[0].decodescript(script)
+        assert_equal('poolstake', rpc_result['type'])
+        assert_equal(2, rpc_result['reqSigs'])
+        assert_equal([keyhash_to_p2pkh(bytes.fromhex(public_key_hash), isCold=True),
+                      keyhash_to_p2pkh(bytes.fromhex(owner_hash))], rpc_result['addresses'])
+        assert_equal('OP_DUP OP_HASH160 OP_ROT OP_IF OP_CHECKPOOLSTAKEVERIFY ' + public_key_hash +
+                     ' OP_ELSE ' + owner_hash + ' OP_ENDIF OP_EQUALVERIFY OP_CHECKSIG', rpc_result['asm'])
 
     def decoderawtransaction_asm_sighashtype(self):
         """Tests decoding scripts via RPC command "decoderawtransaction".

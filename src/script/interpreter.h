@@ -85,6 +85,9 @@ enum
     // Verify OP_EXCHANGEADDR.
     // Treat as UNKNOWN before 5.6 activation
     SCRIPT_VERIFY_EXCHANGEADDR = (1U << 10),
+
+    // Opt in to OP_CHECKPOOLSTAKEVERIFY.
+    SCRIPT_VERIFY_POOLSTAKE = (1U << 11),
 };
 
 bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, unsigned int flags, ScriptError* serror);
@@ -116,6 +119,11 @@ public:
          return false;
     }
 
+    virtual bool CheckPoolStake(const CScript& prevoutScript, std::vector<valtype>& stack, unsigned int flags, ScriptError* serror) const
+    {
+        return false;
+    }
+
     virtual ~BaseSignatureChecker() {}
 };
 
@@ -136,6 +144,7 @@ public:
 
     bool CheckSig(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override ;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+    bool CheckPoolStake(const CScript& prevoutScript, std::vector<valtype>& stack, unsigned int flags, ScriptError* serror) const override;
     bool CheckColdStake(bool fAllowLastOutputFree, const CScript& prevoutScript, std::vector<valtype>& stack, unsigned int flags, ScriptError* serror) const override;
 };
 

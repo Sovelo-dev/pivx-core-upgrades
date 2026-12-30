@@ -109,6 +109,7 @@ static bool SignStep(const BaseSignatureCreator& creator, const CScript& scriptP
         ret.push_back(valtype()); // workaround CHECKMULTISIG bug
         return (SignN(vSolutions, creator, scriptPubKey, ret, sigversion));
 
+    case TX_POOLSTAKE:
     case TX_COLDSTAKE:
         if (fColdStake) {
             // sign with the cold staker key
@@ -150,6 +151,16 @@ static CScript PushAll(const std::vector<valtype>& values)
     return result;
 }
 
+// Only the signer opts in. Relay and block validation keep their own flags.
+static unsigned int SigningFlags(const CScript& script)
+{
+    unsigned int flags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (script.IsPayToPoolStake()) {
+        flags |= SCRIPT_VERIFY_POOLSTAKE;
+    }
+    return flags;
+}
+
 bool ProduceSignature(const BaseSignatureCreator& creator, const CScript& fromPubKey, SignatureData& sigdata, SigVersion sigversion, bool fColdStake, ScriptError* serror)
 {
     CScript script = fromPubKey;
@@ -172,7 +183,7 @@ bool ProduceSignature(const BaseSignatureCreator& creator, const CScript& fromPu
     sigdata.scriptSig = PushAll(result);
 
     // Test solution
-    return solved && VerifyScript(sigdata.scriptSig, fromPubKey, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker(), sigversion, serror);
+    return solved && VerifyScript(sigdata.scriptSig, fromPubKey, SigningFlags(fromPubKey), creator.Checker(), sigversion, serror);
 }
 
 SignatureData DataFromTransaction(const CMutableTransaction& tx, unsigned int nIn)
@@ -302,6 +313,7 @@ static Stacks CombineSignatures(const CScript& scriptPubKey, const BaseSignature
     case TX_PUBKEY:
     case TX_PUBKEYHASH:
     case TX_EXCHANGEADDR:
+    case TX_POOLSTAKE:
     case TX_COLDSTAKE:
         // Signatures are bigger than placeholders or empty scripts:
         if (sigs1.script.empty() || sigs1.script[0].empty())
@@ -400,7 +412,7 @@ bool IsSolvable(const CKeyStore& store, const CScript& script, bool fColdStaking
     SignatureData sigs;
     if (ProduceSignature(creator, script, sigs, SIGVERSION_BASE, fColdStaking)) {
         // VerifyScript check is just defensive, and should never fail.
-        assert(VerifyScript(sigs.scriptSig, script, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker(), SIGVERSION_BASE));
+        assert(VerifyScript(sigs.scriptSig, script, SigningFlags(script), creator.Checker(), SIGVERSION_BASE));
         return true;
     }
     return false;

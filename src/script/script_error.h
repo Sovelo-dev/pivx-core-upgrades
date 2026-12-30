@@ -55,6 +55,7 @@ typedef enum ScriptError_t
     /* softfork safeness */
     SCRIPT_ERR_DISCOURAGE_UPGRADABLE_NOPS,
 
+    SCRIPT_ERR_CHECKPOOLSTAKEVERIFY,
     SCRIPT_ERR_ERROR_COUNT
 } ScriptError;
 

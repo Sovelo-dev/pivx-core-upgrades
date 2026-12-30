@@ -52,7 +52,8 @@ enum txnouttype
     TX_MULTISIG,
     TX_NULL_DATA,
     TX_COLDSTAKE,
-    TX_EXCHANGEADDR
+    TX_EXCHANGEADDR,
+    TX_POOLSTAKE
 };
 
 class CNoDestination {
@@ -101,7 +102,7 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet,
  * Parse a standard scriptPubKey with one or more destination addresses. For
  * multisig scripts, this populates the addressRet vector with the pubkey IDs
  * and nRequiredRet with the n required to spend.
- * For P2CS addressRet is populated with the staker and owner IDs and nRequiredRet
+ * For P2CS and pool stakes, addressRet is populated with the staker and owner IDs and nRequiredRet
  * is set to 2.
  * For other destinations, addressRet is populated with a single value and
  * nRequiredRet is set to 1.
@@ -125,6 +126,8 @@ CScript GetScriptForMultisig(int nRequired, const std::vector<CPubKey>& keys);
 /** Generate a P2CS script for the given staker and owner keys. */
 CScript GetScriptForStakeDelegation(const CKeyID& stakingKey, const CKeyID& spendingKey);
 CScript GetScriptForStakeDelegationLOF(const CKeyID& stakingKey, const CKeyID& spendingKey);
+
+CScript GetScriptForPoolStake(const CKeyID& staker, const CKeyID& owner);
 
 /** Generate an OP_RETURN output script with the given data. */
 CScript GetScriptForOpReturn(const uint256& message);

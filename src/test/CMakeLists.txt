@@ -162,6 +162,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/sanity_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scheduler_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/script_P2SH_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/script_poolstake_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/script_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/script_standard_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scriptnum_tests.cpp

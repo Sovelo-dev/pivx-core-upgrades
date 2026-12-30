@@ -964,6 +964,15 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 }
                 break;
 
+                case OP_CHECKPOOLSTAKEVERIFY:
+                    if (!(flags & SCRIPT_VERIFY_POOLSTAKE)) {
+                        return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+                    }
+                    if (!checker.CheckPoolStake(script, stack, flags, serror)) {
+                        return false;
+                    }
+                    break;
+
                 case OP_CHECKCOLDSTAKEVERIFY:
                 {
                     if (!checker.CheckColdStake(false, script, stack, flags, serror)) {
@@ -1353,7 +1362,7 @@ bool TransactionSignatureChecker::CheckLockTime(const CScriptNum& nLockTime) con
     return true;
 }
 
-bool TransactionSignatureChecker::CheckColdStake(bool fAllowLastOutputFree, const CScript& prevoutScript, std::vector<valtype>& stack, unsigned int flags, ScriptError* serror) const
+static bool CheckStakeStack(std::vector<valtype>& stack, unsigned int flags, ScriptError* serror)
 {
     // the stack can contain only <sig> <pk> <pkh> at this point
     if ((int)stack.size() != 3) {
@@ -1371,6 +1380,26 @@ bool TransactionSignatureChecker::CheckColdStake(bool fAllowLastOutputFree, cons
     valtype& vchPubKeyHash = stacktop(-1);
     if ((int)vchPubKeyHash.size() != 20) {
         return set_error(serror, SCRIPT_ERR_SCRIPT_SIZE);
+    }
+    return true;
+}
+
+bool TransactionSignatureChecker::CheckPoolStake(const CScript& prevoutScript, std::vector<valtype>& stack, unsigned int flags, ScriptError* serror) const
+{
+    if (!CheckStakeStack(stack, flags, serror)) {
+        return false;
+    }
+    if (!txTo->IsCoinStake() || txTo->vin.size() != 1 || txTo->vout.size() != 2 ||
+        txTo->vout[1].scriptPubKey != prevoutScript || txTo->vout[1].nValue < amount) {
+        return set_error(serror, SCRIPT_ERR_CHECKPOOLSTAKEVERIFY);
+    }
+    return true;
+}
+
+bool TransactionSignatureChecker::CheckColdStake(bool fAllowLastOutputFree, const CScript& prevoutScript, std::vector<valtype>& stack, unsigned int flags, ScriptError* serror) const
+{
+    if (!CheckStakeStack(stack, flags, serror)) {
+        return false;
     }
 
     // check it is used in a valid cold stake transaction.

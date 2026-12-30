@@ -149,6 +149,7 @@ const char* GetOpName(opcodetype opcode)
 
     // cold staking
     case OP_CHECKCOLDSTAKEVERIFY_LOF   : return "OP_CHECKCOLDSTAKEVERIFY_LOF";
+    case OP_CHECKPOOLSTAKEVERIFY       : return "OP_CHECKPOOLSTAKEVERIFY";
     case OP_CHECKCOLDSTAKEVERIFY       : return "OP_CHECKCOLDSTAKEVERIFY";
 
     // exchange address
@@ -229,21 +230,31 @@ bool CScript::IsPayToScriptHash() const
             (*this)[22] == OP_EQUAL);
 }
 
-// P2CS script: either with or without last output free
+// Cold and pool stakes share the layout except for the opcode at offset 4.
+static bool HasStakeLayout(const CScript& script)
+{
+    return (script.size() == 51 &&
+            script[0] == OP_DUP &&
+            script[1] == OP_HASH160 &&
+            script[2] == OP_ROT &&
+            script[3] == OP_IF &&
+            script[5] == 0x14 &&
+            script[26] == OP_ELSE &&
+            script[27] == 0x14 &&
+            script[48] == OP_ENDIF &&
+            script[49] == OP_EQUALVERIFY &&
+            script[50] == OP_CHECKSIG);
+}
+
+bool CScript::IsPayToPoolStake() const
+{
+    return HasStakeLayout(*this) && (*this)[4] == OP_CHECKPOOLSTAKEVERIFY;
+}
+
 bool CScript::IsPayToColdStaking() const
 {
-    return (this->size() == 51 &&
-            (*this)[0] == OP_DUP &&
-            (*this)[1] == OP_HASH160 &&
-            (*this)[2] == OP_ROT &&
-            (*this)[3] == OP_IF &&
-            ((*this)[4] == OP_CHECKCOLDSTAKEVERIFY || (*this)[4] == OP_CHECKCOLDSTAKEVERIFY_LOF) &&
-            (*this)[5] == 0x14 &&
-            (*this)[26] == OP_ELSE &&
-            (*this)[27] == 0x14 &&
-            (*this)[48] == OP_ENDIF &&
-            (*this)[49] == OP_EQUALVERIFY &&
-            (*this)[50] == OP_CHECKSIG);
+    return HasStakeLayout(*this) &&
+           ((*this)[4] == OP_CHECKCOLDSTAKEVERIFY || (*this)[4] == OP_CHECKCOLDSTAKEVERIFY_LOF);
 }
 
 bool CScript::IsPayToColdStakingLOF() const

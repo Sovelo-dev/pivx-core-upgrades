@@ -26,6 +26,7 @@ const char* GetTxnOutputType(txnouttype t)
     case TX_SCRIPTHASH: return "scripthash";
     case TX_MULTISIG: return "multisig";
     case TX_COLDSTAKE: return "coldstake";
+    case TX_POOLSTAKE: return "poolstake";
     case TX_NULL_DATA: return "nulldata";
     }
     return nullptr;
@@ -48,16 +49,6 @@ static bool MatchPayToPubkeyHash(const CScript& script, valtype& pubkeyhash)
 {
     if (script.size() == 25 && script[0] == OP_DUP && script[1] == OP_HASH160 && script[2] == 20 && script[23] == OP_EQUALVERIFY && script[24] == OP_CHECKSIG) {
         pubkeyhash = valtype(script.begin () + 3, script.begin() + 23);
-        return true;
-    }
-    return false;
-}
-
-static bool MatchPayToColdStaking(const CScript& script, valtype& stakerPubKeyHash, valtype& ownerPubKeyHash)
-{
-    if (script.IsPayToColdStaking()) {
-        stakerPubKeyHash = valtype(script.begin () + 6, script.begin() + 26);
-        ownerPubKeyHash = valtype(script.begin () + 28, script.begin() + 48);
         return true;
     }
     return false;
@@ -136,11 +127,11 @@ bool Solver(const CScript& scriptPubKey, txnouttype& typeRet, std::vector<std::v
     }
 
 
-    std::vector<unsigned char> data1;
-    if (MatchPayToColdStaking(scriptPubKey, data, data1)) {
-        typeRet = TX_COLDSTAKE;
-        vSolutionsRet.push_back(std::move(data));
-        vSolutionsRet.push_back(std::move(data1));
+    const bool poolStake = scriptPubKey.IsPayToPoolStake();
+    if (poolStake || scriptPubKey.IsPayToColdStaking()) {
+        typeRet = poolStake ? TX_POOLSTAKE : TX_COLDSTAKE;
+        vSolutionsRet.emplace_back(scriptPubKey.begin() + 6, scriptPubKey.begin() + 26);
+        vSolutionsRet.emplace_back(scriptPubKey.begin() + 28, scriptPubKey.begin() + 48);
         return true;
     }
 
@@ -188,7 +179,7 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet,
         addressRet = CKeyID(uint160(vSolutions[!fColdStake]));
         return true;
     }
-    // Multisig txns have more than one address...
+    // Multisig and pool stakes have no single destination.
     return false;
 }
 
@@ -220,7 +211,7 @@ bool ExtractDestinations(const CScript& scriptPubKey, txnouttype& typeRet, std::
         if (addressRet.empty())
             return false;
 
-    } else if (typeRet == TX_COLDSTAKE)
+    } else if (typeRet == TX_COLDSTAKE || typeRet == TX_POOLSTAKE)
     {
         if (vSolutions.size() < 2)
             return false;
@@ -288,24 +279,27 @@ CScript GetScriptForRawPubKey(const CPubKey& pubKey)
     return CScript() << std::vector<unsigned char>(pubKey.begin(), pubKey.end()) << OP_CHECKSIG;
 }
 
+static CScript StakeScript(opcodetype opcode, const CKeyID& staker, const CKeyID& owner)
+{
+    return CScript() << OP_DUP << OP_HASH160 << OP_ROT
+                     << OP_IF << opcode << ToByteVector(staker)
+                     << OP_ELSE << ToByteVector(owner) << OP_ENDIF
+                     << OP_EQUALVERIFY << OP_CHECKSIG;
+}
+
 CScript GetScriptForStakeDelegation(const CKeyID& stakingKey, const CKeyID& spendingKey)
 {
-    CScript script;
-    script << OP_DUP << OP_HASH160 << OP_ROT <<
-            OP_IF << OP_CHECKCOLDSTAKEVERIFY << ToByteVector(stakingKey) <<
-            OP_ELSE << ToByteVector(spendingKey) << OP_ENDIF <<
-            OP_EQUALVERIFY << OP_CHECKSIG;
-    return script;
+    return StakeScript(OP_CHECKCOLDSTAKEVERIFY, stakingKey, spendingKey);
 }
 
 CScript GetScriptForStakeDelegationLOF(const CKeyID& stakingKey, const CKeyID& spendingKey)
 {
-    CScript script;
-    script << OP_DUP << OP_HASH160 << OP_ROT <<
-            OP_IF << OP_CHECKCOLDSTAKEVERIFY_LOF << ToByteVector(stakingKey) <<
-            OP_ELSE << ToByteVector(spendingKey) << OP_ENDIF <<
-            OP_EQUALVERIFY << OP_CHECKSIG;
-    return script;
+    return StakeScript(OP_CHECKCOLDSTAKEVERIFY_LOF, stakingKey, spendingKey);
+}
+
+CScript GetScriptForPoolStake(const CKeyID& staker, const CKeyID& owner)
+{
+    return StakeScript(OP_CHECKPOOLSTAKEVERIFY, staker, owner);
 }
 
 CScript GetScriptForMultisig(int nRequired, const std::vector<CPubKey>& keys)

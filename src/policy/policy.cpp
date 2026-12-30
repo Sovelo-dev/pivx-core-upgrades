@@ -94,7 +94,7 @@ bool IsStandard(const CScript& scriptPubKey, txnouttype& whichType)
                (!gArgs.GetBoolArg("-datacarrier", DEFAULT_ACCEPT_DATACARRIER) || scriptPubKey.size() > nMaxDatacarrierBytes))
         return false;
 
-    return whichType != TX_NONSTANDARD;
+    return whichType != TX_NONSTANDARD && whichType != TX_POOLSTAKE;
 }
 
 bool IsStandardTx(const CTransactionRef& tx, int nBlockHeight, std::string& reason)
@@ -201,7 +201,7 @@ bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
         txnouttype whichType;
         // get the scriptPubKey corresponding to this input:
         const CScript& prevScript = prev.scriptPubKey;
-        if (!Solver(prevScript, whichType, vSolutions))
+        if (!Solver(prevScript, whichType, vSolutions) || whichType == TX_POOLSTAKE)
             return false;
 
         if (whichType == TX_SCRIPTHASH)
