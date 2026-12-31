@@ -146,6 +146,7 @@ BASE_SCRIPTS= [
     'rpc_decodescript.py',                      # ~ 50 sec
     'rpc_blockchain.py',                        # ~ 50 sec
     'rpc_treestate.py',
+    'rpc_compactblocks.py',
     'wallet_disable.py',                        # ~ 50 sec
     'p2p_addrv2_relay.py',                      # ~ 49 sec
     'wallet_autocombine.py',                    # ~ 49 sec
@@ -205,6 +206,7 @@ SAPLING_SCRIPTS = [
     'sapling_changeaddresses.py',               # ~ 66 sec
     'sapling_supply_review.py',                 # ~ 70 sec
     'sapling_treestate_review.py',
+    'sapling_compactblocks_review.py',
     'sapling_supply.py',                        # ~ 58 sec
     'sapling_malleable_sigs.py',                # ~ 44 sec
 ]
@@ -246,6 +248,7 @@ LEGACY_SKIP_TESTS = [
     'rpc_bip38.py',
     'rpc_blockchain.py',
     'rpc_treestate.py',
+    'rpc_compactblocks.py',
     'rpc_budget.py',
     'rpc_decodescript.py',
     'rpc_fundrawtransaction.py',
@@ -258,6 +261,7 @@ LEGACY_SKIP_TESTS = [
     'sapling_supply.py',
     'sapling_supply_review.py',
     'sapling_treestate_review.py',
+    'sapling_compactblocks_review.py',
     'sapling_wallet_persistence.py',
     'sapling_wallet_send.py',
     'sapling_wallet.py',

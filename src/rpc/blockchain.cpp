@@ -250,6 +250,81 @@ UniValue getbestsaplinganchor(const JSONRPCRequest& request)
     return pcoinsTip->GetBestAnchor().ToString();
 }
 
+UniValue getcompactblocks(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "getcompactblocks start_height ( count )\n"
+            "\nReturn active chain blocks for local Sapling scanning. No wallet is required.\n"
+            "The node learns which blocks you request, but not which coins are yours.\n"
+            "\nArguments\n"
+            "1. start_height  (integer, required) First block, from 0 through the tip.\n"
+            "2. count         (integer, optional, default 1) From 1 to 1000 blocks.\n"
+            "\nResult\n"
+            "An array in height order. Each block has height, hash, previousblockhash\n"
+            "(except at genesis), time, finalsaplingroot and vtx. The vtx array contains\n"
+            "only shielded transactions in block order and may be empty. Each has:\n"
+            "  index    Zero-based position among all transactions in the block.\n"
+            "  txid     Transaction hash.\n"
+            "  spends   Array of nullifiers in hex.\n"
+            "  outputs  Array of objects with cmu, ephemeralKey and ciphertext in hex.\n"
+            "           ciphertext contains the first 52 bytes of encCiphertext.\n"
+            "The list stops at the tip or after the complete block that brings the total\n"
+            "to 20000 spends and outputs or more. Continue from the next height.\n"
+            "A read failure or a chain change affecting the result returns an error.\n"
+            "\nExamples\n" +
+            HelpExampleCli("getcompactblocks", "100 10") +
+            HelpExampleRpc("getcompactblocks", "100, 10"));
+
+    int32_t start, count = 1;
+    if (!request.params[0].isNum() || !ParseInt32(request.params[0].getValStr(), &start) || start < 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected a non-negative integer start_height");
+    if (request.params.size() == 2 &&
+        (!request.params[1].isNum() || !ParseInt32(request.params[1].getValStr(), &count) || count < 1 || count > 1000))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an integer count from 1 to 1000");
+
+    std::vector<const CBlockIndex*> blocks;
+    {
+        LOCK(cs_main);
+        const int tip = chainActive.Height();
+        if (start > tip)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Block height out of range");
+        for (int i = 0; i < count && i <= tip - start; ++i)
+            blocks.push_back(chainActive[start + i]);
+    }
+
+    UniValue result(UniValue::VARR);
+    size_t items = 0;
+    for (const auto* pindex : blocks) {
+        CBlock block;
+        if (!ReadBlockFromDisk(block, pindex))
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block from disk");
+
+        UniValue entry(UniValue::VOBJ);
+        entry.pushKV("height", pindex->nHeight);
+        entry.pushKV("hash", pindex->GetBlockHash().GetHex());
+        if (pindex->pprev)
+            entry.pushKV("previousblockhash", block.hashPrevBlock.GetHex());
+        entry.pushKV("time", block.GetBlockTime());
+        entry.pushKV("finalsaplingroot", block.hashFinalSaplingRoot.GetHex());
+
+        UniValue vtx(UniValue::VARR);
+        for (unsigned int i = 0; i < block.vtx.size(); ++i)
+            items += AppendCompactSaplingTx(*block.vtx[i], i, vtx);
+        entry.pushKV("vtx", vtx);
+        result.push_back(entry);
+        if (items >= 20000) break;
+    }
+
+    // The last returned block fixes the ancestry of the whole response.
+    {
+        LOCK(cs_main);
+        if (!chainActive.Contains(blocks[result.size() - 1]))
+            throw JSONRPCError(RPC_MISC_ERROR, "The chain changed, try again");
+    }
+    return result;
+}
+
 UniValue getsaplingtreestate(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() != 1)
@@ -1758,6 +1833,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getbestblockhash",       &getbestblockhash,       true,  {} },
     { "blockchain",         "getbestsaplinganchor",   &getbestsaplinganchor,   true,  {} },
     { "blockchain",         "getsaplingtreestate",    &getsaplingtreestate,    true,  {"hash_or_height"} },
+    { "blockchain",         "getcompactblocks",       &getcompactblocks,       true,  {"start_height","count"} },
     { "blockchain",         "getblock",               &getblock,               true,  {"blockhash","verbose|verbosity"} },
     { "blockchain",         "getblockchaininfo",      &getblockchaininfo,      true,  {} },
     { "blockchain",         "getbestchainlock",       &getbestchainlock,       true,  {} },

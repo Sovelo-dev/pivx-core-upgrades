@@ -63,3 +63,29 @@ void TxSaplingToJSON(const CTransaction& tx, UniValue& entry) {
         }
     }
 }
+
+size_t AppendCompactSaplingTx(const CTransaction& tx, unsigned int index, UniValue& vtx)
+{
+    if (!tx.IsShieldedTx()) return 0;
+
+    UniValue spends(UniValue::VARR);
+    for (const auto& spend : tx.sapData->vShieldedSpend) {
+        spends.push_back(spend.nullifier.GetHex());
+    }
+    UniValue outputs(UniValue::VARR);
+    for (const auto& output : tx.sapData->vShieldedOutput) {
+        UniValue obj(UniValue::VOBJ);
+        obj.pushKV("cmu", output.cmu.GetHex());
+        obj.pushKV("ephemeralKey", output.ephemeralKey.GetHex());
+        const Span<const uint8_t> ciphertext(output.encCiphertext);
+        obj.pushKV("ciphertext", HexStr(ciphertext.first(SAPLING_COMPACT_NOTE_SIZE)));
+        outputs.push_back(obj);
+    }
+    UniValue entry(UniValue::VOBJ);
+    entry.pushKV("index", static_cast<uint64_t>(index));
+    entry.pushKV("txid", tx.GetHash().GetHex());
+    entry.pushKV("spends", spends);
+    entry.pushKV("outputs", outputs);
+    vtx.push_back(entry);
+    return spends.size() + outputs.size();
+}

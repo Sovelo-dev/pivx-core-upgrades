@@ -6,6 +6,7 @@
 #include "rpc/server.h"
 #include "rpc/client.h"
 #include "rpc/protocol.h"
+#include "sapling/sapling_core_write.h"
 
 #include "netbase.h"
 #include "util/system.h"
@@ -53,6 +54,37 @@ UniValue CallRPC(std::string args)
 
 
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
+
+BOOST_AUTO_TEST_CASE(compact_sapling_transaction)
+{
+    UniValue vtx(UniValue::VARR);
+    CMutableTransaction mtx;
+    mtx.nVersion = CTransaction::SAPLING;
+    BOOST_CHECK_EQUAL(AppendCompactSaplingTx(CTransaction(mtx), 0, vtx), 0U);
+    BOOST_CHECK_EQUAL(vtx.size(), 0U);
+
+    mtx.sapData->vShieldedSpend.resize(1);
+    mtx.sapData->vShieldedSpend[0].nullifier = uint256S("1234");
+    mtx.sapData->vShieldedOutput.resize(2);
+    auto& outputs = mtx.sapData->vShieldedOutput;
+    outputs[0].encCiphertext[51] = 0xab;
+    outputs[0].encCiphertext[52] = 0xcd;
+    outputs[1].encCiphertext.fill(0xff);
+    const CTransaction tx(mtx);
+    BOOST_CHECK_EQUAL(AppendCompactSaplingTx(tx, 3, vtx), 3U);
+    BOOST_REQUIRE_EQUAL(vtx.size(), 1U);
+    BOOST_CHECK_EQUAL(vtx[0]["index"].get_int(), 3);
+    BOOST_CHECK_EQUAL(vtx[0]["txid"].get_str(), tx.GetHash().GetHex());
+    BOOST_CHECK_EQUAL(vtx[0]["spends"][0].get_str(), uint256S("1234").GetHex());
+    const UniValue& notes = vtx[0]["outputs"];
+    BOOST_REQUIRE_EQUAL(notes.size(), 2U);
+    BOOST_CHECK_EQUAL(notes[0]["ciphertext"].get_str(), std::string(102, '0') + "ab");
+    BOOST_CHECK_EQUAL(notes[1]["ciphertext"].get_str(), std::string(104, 'f'));
+
+    const UniValue params = RPCConvertValues("getcompactblocks", {"0", "1000"});
+    BOOST_CHECK_EQUAL(params[0].get_int(), 0);
+    BOOST_CHECK_EQUAL(params[1].get_int(), 1000);
+}
 
 BOOST_AUTO_TEST_CASE(rpc_cookie_publication)
 {

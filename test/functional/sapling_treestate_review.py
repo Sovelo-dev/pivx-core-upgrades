@@ -165,7 +165,7 @@ class SaplingTreeStateReviewTest(PivxTestFramework):
         self.same_state()
 
         self.log.info("All blocks again from the disk")
-        self.restart_node(1, UPGRADE + ['-reindex'])
+        self.restart_node(1, UPGRADE + ['-reindex', '-disablewallet'])  # the command needs no wallet
         wait_until(lambda: asked.getbestblockhash() == block[0], timeout=120)
         assert_equal(self.ask_all(), third)
         self.same_state()
