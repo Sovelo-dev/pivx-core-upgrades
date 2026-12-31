@@ -24,8 +24,11 @@ struct NUInfo {
 
 extern const struct NUInfo NetworkUpgradeInfo[];
 
+/** Allow 90 days at 1,440 blocks per day for ChainLocks. */
+static constexpr int PAY_SCALE_MIN_V6_BLOCKS = 129600;
+
 /** Check release dependencies and name the first conflicting pair on failure. */
-bool CheckUpgradeOrder(const Consensus::Params& params, std::string& strReason);
+bool CheckUpgradeOrder(const Consensus::Params& params, bool fRegTest, std::string& strReason);
 
 /**
  * Checks the state of a given network upgrade based on block height.

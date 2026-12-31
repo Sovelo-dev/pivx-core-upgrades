@@ -58,7 +58,7 @@ BOOST_AUTO_TEST_CASE(upgrade_names_default_off)
             BOOST_CHECK(upgrade.nActivationHeight == NetworkUpgrade::NO_ACTIVATION_HEIGHT);
         }
         std::string reason;
-        BOOST_CHECK_MESSAGE(CheckUpgradeOrder(params, reason), network << " " << reason);
+        BOOST_CHECK_MESSAGE(CheckUpgradeOrder(params, chain->IsRegTestNet(), reason), network << " " << reason);
     }
 }
 
@@ -73,7 +73,7 @@ BOOST_AUTO_TEST_CASE(upgrade_order)
             params.vUpgrades[entry.first].nActivationHeight = entry.second;
         }
         std::string reason;
-        BOOST_CHECK_EQUAL(CheckUpgradeOrder(params, reason), first.empty());
+        BOOST_CHECK_EQUAL(CheckUpgradeOrder(params, true, reason), first.empty());
         if (first.empty()) {
             BOOST_CHECK(reason.empty());
         } else {
@@ -130,7 +130,7 @@ BOOST_AUTO_TEST_CASE(upgrade_order_all_mixes)
                               !(pool != never && pool < shield) &&
                               !(v2 != never && v2 < shield);
         std::string reason;
-        const bool result = CheckUpgradeOrder(params, reason);
+        const bool result = CheckUpgradeOrder(params, true, reason);
         if (result != expected || result != reason.empty()) wrong++;
         if (result) good++;
     }

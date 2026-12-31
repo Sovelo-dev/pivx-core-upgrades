@@ -111,7 +111,7 @@ const struct NUInfo NetworkUpgradeInfo[Consensus::MAX_NETWORK_UPGRADES] = {
         },
 };
 
-bool CheckUpgradeOrder(const Consensus::Params& params, std::string& strReason)
+bool CheckUpgradeOrder(const Consensus::Params& params, bool fRegTest, std::string& strReason)
 {
     using namespace Consensus;
     strReason.clear();
@@ -128,13 +128,27 @@ bool CheckUpgradeOrder(const Consensus::Params& params, std::string& strReason)
         return false;
     };
 
-    return inOrder(UPGRADE_EASIER_WINS, UPGRADE_EMISSION) &&
+    const bool ordered =
+           inOrder(UPGRADE_EASIER_WINS, UPGRADE_EMISSION) &&
            inOrder(UPGRADE_EASIER_WINS, UPGRADE_POOL_STAKES) &&
            inOrder(UPGRADE_SPLIT_PAY, UPGRADE_POOL_STAKES) &&
            inOrder(UPGRADE_POOL_STAKES, UPGRADE_PAY_SCALE) &&
            inOrder(UPGRADE_POOL_STAKES, UPGRADE_STAKE_EXIT, true) &&
            inOrder(UPGRADE_V5_0, UPGRADE_POOL_STAKES) &&
            inOrder(UPGRADE_V5_0, UPGRADE_SHIELD_V2);
+    if (!ordered) return false;
+
+    // Heights alone cannot show that ChainLocks worked for 90 days without a
+    // gap. People must verify that history before they give Pay_scale a start
+    // height.
+    const int payScale = params.vUpgrades[UPGRADE_PAY_SCALE].nActivationHeight;
+    const int v6 = params.vUpgrades[UPGRADE_V6_0].nActivationHeight;
+    if (!fRegTest && payScale != NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+        (v6 == NetworkUpgrade::NO_ACTIVATION_HEIGHT || payScale - v6 < PAY_SCALE_MIN_V6_BLOCKS)) {
+        strReason = "v6_evo must start at least " + std::to_string(PAY_SCALE_MIN_V6_BLOCKS) + " blocks before Pay_scale";
+        return false;
+    }
+    return true;
 }
 
 UpgradeState NetworkUpgradeState(

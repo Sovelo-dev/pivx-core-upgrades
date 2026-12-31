@@ -190,6 +190,8 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/validation_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sha256compress_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/pos_rules_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/release_distance_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/release_start_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/upgrades_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/validation_block_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/zerocoindb_tests.cpp

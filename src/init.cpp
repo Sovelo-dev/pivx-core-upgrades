@@ -950,7 +950,7 @@ bool InitNUParams()
         }
     }
     std::string strReason;
-    if (!CheckUpgradeOrder(Params().GetConsensus(), strReason)) {
+    if (!CheckUpgradeOrder(Params().GetConsensus(), Params().IsRegTestNet(), strReason)) {
         return UIError("bad-release-heights: " + strReason);
     }
     return true;
