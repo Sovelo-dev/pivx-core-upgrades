@@ -118,7 +118,7 @@ bool CMNAuth::ProcessMessage(CNode* pnode, const std::string& strCommand, CDataS
         }
 
         if (!pnode->fInbound) {
-            g_mmetaman.GetMetaInfo(mnauth.proRegTxHash)->SetLastOutboundSuccess(GetAdjustedTime());
+            g_mmetaman.GetMetaInfo(mnauth.proRegTxHash)->SetLastOutboundSuccess(GetAdjustedTime(), llmq::GetAddrKind(pnode->addr));
             if (pnode->m_masternode_probe_connection) {
                 LogPrint(BCLog::NET_MN, "%s -- Masternode probe successful for %s, disconnecting. peer=%d\n",
                          __func__, mnauth.proRegTxHash.ToString(), pnode->GetId());

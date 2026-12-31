@@ -454,26 +454,43 @@ void CDKGSession::VerifyConnectionAndMinProtoVersions()
         protoMap.emplace(pnode->verifiedProRegTxHash, pnode->nVersion);
     });
 
-    for (auto& m : members) {
-        if (m->dmn->proTxHash == myProTxHash) {
+    // Use the same snapshot for the kind and individual connection checks.
+    const auto now = GetAdjustedTime();
+    std::vector<OutboundRecord> history(members.size());
+    for (size_t i = 0; i < members.size(); ++i) {
+        if (i == myIdx) continue;
+        history[i] = g_mmetaman.GetMetaInfo(members[i]->dmn->proTxHash)->GetOutboundRecord();
+    }
+    const auto ownKind = GetAddrKind(members[myIdx]->dmn->pdmnState->addr);
+    const bool mnAddresses = Params().GetConsensus().NetworkUpgradeActive(pindexQuorum->nHeight, Consensus::UPGRADE_MN_ADDRESSES);
+    const auto reachable = ReachableKinds(ownKind, history, now, mnAddresses);
+
+    for (size_t i = 0; i < members.size(); ++i) {
+        if (i == myIdx) continue;
+        const auto& m = members[i];
+        const auto& hash = m->dmn->proTxHash;
+        const auto it = protoMap.find(hash);
+        if (it != protoMap.end() && it->second < MNAUTH_NODE_VER_VERSION) {
+            m->bad = true;
+            logger.Batch("%s does not have min proto version %d (has %d)", hash.ToString(), MNAUTH_NODE_VER_VERSION, it->second);
+        }
+
+        const auto kind = GetAddrKind(m->dmn->pdmnState->addr);
+        if (!reachable.count(kind)) {
+            const char* name = kind == AddrKind::IPV4 ? "IPv4" : kind == AddrKind::IPV6 ? "IPv6" : "onion";
+            logger.Batch("%s skipping connection checks for unreachable kind %s", hash.ToString(), name);
             continue;
         }
-
-        auto it = protoMap.find(m->dmn->proTxHash);
         if (it == protoMap.end()) {
             m->bad = true;
-            logger.Batch("%s is not connected to us", m->dmn->proTxHash.ToString());
-        } else if (it != protoMap.end() && it->second < MNAUTH_NODE_VER_VERSION) {
-            m->bad = true;
-            logger.Batch("%s does not have min proto version %d (has %d)", m->dmn->proTxHash.ToString(), MNAUTH_NODE_VER_VERSION, it->second);
+            logger.Batch("%s is not connected to us", hash.ToString());
         }
-
-        auto lastOutbound = g_mmetaman.GetMetaInfo(m->dmn->proTxHash)->GetLastOutboundSuccess();
-        if (GetAdjustedTime() - lastOutbound > 60 * 60) {
+        if (history[i].lastSuccess < now - OUTBOUND_WINDOW) {
             m->bad = true;
-            logger.Batch("%s no outbound connection since %d seconds", m->dmn->proTxHash.ToString(), GetAdjustedTime() - lastOutbound);
+            logger.Batch("%s no outbound connection since %d seconds", hash.ToString(), now - history[i].lastSuccess);
         }
     }
+    logger.Flush();
 }
 
 void CDKGSession::SendComplaint(CDKGPendingMessages& pendingMessages)

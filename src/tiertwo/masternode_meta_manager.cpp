@@ -4,9 +4,16 @@
 // file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
 #include "tiertwo/masternode_meta_manager.h"
+#include "llmq/quorums_connections.h"
 #include <sstream>
 
 CMasternodeMetaMan g_mmetaman;
+
+llmq::OutboundRecord CMasternodeMetaInfo::GetOutboundRecord() const
+{
+    LOCK(cs);
+    return {lastOutboundKind, lastOutboundSuccess};
+}
 
 const std::string CMasternodeMetaMan::SERIALIZATION_VERSION_STRING = "CMasternodeMetaMan-Version-2";
 

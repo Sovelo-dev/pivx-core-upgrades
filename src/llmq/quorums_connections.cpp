@@ -66,20 +66,39 @@ std::set<uint256> GetQuorumRelayMembers(const std::vector<CDeterministicMNCPtr>&
     return r;
 }
 
-static std::set<uint256> GetQuorumConnections(const std::vector<CDeterministicMNCPtr>& mns, const uint256& forMember, bool onlyOutbound)
+AddrKind GetAddrKind(const CService& addr)
 {
+    if (addr.IsIPv4()) return AddrKind::IPV4;
+    if (addr.IsTor()) return AddrKind::ONION;
+    return AddrKind::IPV6;
+}
+
+std::set<AddrKind> ReachableKinds(AddrKind own, const std::vector<OutboundRecord>& history, int64_t now, bool mnAddresses)
+{
+    if (!mnAddresses) return {AddrKind::IPV4, AddrKind::IPV6, AddrKind::ONION};
+
+    std::set<AddrKind> result{own};
+    for (const auto& record : history) {
+        if (record.kind && record.lastSuccess > 0 && record.lastSuccess >= now - OUTBOUND_WINDOW) {
+            result.insert(*record.kind);
+        }
+    }
+    return result;
+}
+
+std::set<uint256> GetQuorumConnections(const std::vector<CDeterministicMNCPtr>& mns, size_t memberIndex, bool mnAddresses)
+{
+    const auto& self = mns.at(memberIndex);
+    const auto own = GetAddrKind(self->pdmnState->addr);
     std::set<uint256> result;
-    for (auto& dmn : mns) {
-        if (dmn->proTxHash == forMember) {
-            continue;
-        }
-        // Determine which of the two MNs (forMember vs dmn) should initiate the outbound connection and which
-        // one should wait for the inbound connection. We do this in a deterministic way, so that even when we
-        // end up with both connecting to each other, we know which one to disconnect
-        uint256 deterministicOutbound = DeterministicOutboundConnection(forMember, dmn->proTxHash);
-        if (!onlyOutbound || deterministicOutbound == dmn->proTxHash) {
-            result.emplace(dmn->proTxHash);
-        }
+    for (const auto& dmn : mns) {
+        if (dmn->proTxHash == self->proTxHash) continue;
+
+        const auto kind = GetAddrKind(dmn->pdmnState->addr);
+        const bool outbound = mnAddresses && own != kind
+            ? own > kind
+            : DeterministicOutboundConnection(self->proTxHash, dmn->proTxHash) == dmn->proTxHash;
+        if (outbound) result.emplace(dmn->proTxHash);
     }
     return result;
 }
@@ -149,8 +168,9 @@ void EnsureQuorumConnections(Consensus::LLMQType llmqType, const CBlockIndex* pi
     std::set<uint256> connections;
     std::set<uint256> relayMembers;
     if (isMember) {
-        connections = GetQuorumConnections(members, myProTxHash, true);
         unsigned int memberIndex = itMember - members.begin();
+        const bool mnAddresses = Params().GetConsensus().NetworkUpgradeActive(pindexQuorum->nHeight, Consensus::UPGRADE_MN_ADDRESSES);
+        connections = GetQuorumConnections(members, memberIndex, mnAddresses);
         relayMembers = GetQuorumRelayMembers(members, memberIndex);
     } else {
         auto cindexes = CalcDeterministicWatchConnections(llmqType, pindexQuorum, members.size(), 1);

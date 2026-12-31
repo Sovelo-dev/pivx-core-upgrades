@@ -10,7 +10,13 @@
 #include "sync.h"
 #include "uint256.h"
 
+#include <boost/optional.hpp>
 #include <memory>
+
+namespace llmq {
+enum class AddrKind;
+struct OutboundRecord;
+}
 
 static const std::string MN_META_CACHE_FILENAME = "mnmetacache.dat";
 static const std::string MN_META_CACHE_FILE_ID = "magicMasternodeMetaCache";
@@ -26,14 +32,20 @@ private:
     // Connection data
     int64_t lastOutboundAttempt{0};
     int64_t lastOutboundSuccess{0};
+    // Only an authenticated outbound connection can establish the kind after restart.
+    boost::optional<llmq::AddrKind> lastOutboundKind;
 
 public:
     CMasternodeMetaInfo() = default;
     explicit CMasternodeMetaInfo(const uint256& _proTxHash) : proTxHash(_proTxHash) {}
-    CMasternodeMetaInfo(const CMasternodeMetaInfo& ref) :
-            proTxHash(ref.proTxHash),
-            lastOutboundAttempt(ref.lastOutboundAttempt),
-            lastOutboundSuccess(ref.lastOutboundSuccess) {}
+    CMasternodeMetaInfo(const CMasternodeMetaInfo& ref)
+    {
+        LOCK(ref.cs);
+        proTxHash = ref.proTxHash;
+        lastOutboundAttempt = ref.lastOutboundAttempt;
+        lastOutboundSuccess = ref.lastOutboundSuccess;
+        lastOutboundKind = ref.lastOutboundKind;
+    }
 
     SERIALIZE_METHODS(CMasternodeMetaInfo, obj) {
         READWRITE(obj.proTxHash, obj.lastOutboundAttempt, obj.lastOutboundSuccess);
@@ -42,7 +54,20 @@ public:
     const uint256& GetProTxHash() const { return proTxHash; }
     void SetLastOutboundAttempt(int64_t t) { LOCK(cs); lastOutboundAttempt = t; }
     int64_t GetLastOutboundAttempt() const { LOCK(cs); return lastOutboundAttempt; }
-    void SetLastOutboundSuccess(int64_t t) { LOCK(cs); lastOutboundSuccess = t; }
+    void SetLastOutboundSuccess(int64_t t, llmq::AddrKind kind)
+    {
+        LOCK(cs);
+        lastOutboundSuccess = t;
+        lastOutboundKind = kind;
+    }
+    // Refresh an open connection, or clear a failed attempt.
+    void SetLastOutboundSuccess(int64_t t)
+    {
+        LOCK(cs);
+        lastOutboundSuccess = t;
+        if (!t) lastOutboundKind = boost::none;
+    }
+    llmq::OutboundRecord GetOutboundRecord() const;
     int64_t GetLastOutboundSuccess() const { LOCK(cs); return lastOutboundSuccess; }
 };
 
