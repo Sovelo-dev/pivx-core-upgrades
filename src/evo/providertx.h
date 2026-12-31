@@ -6,6 +6,7 @@
 #define PIVX_EVO_PROVIDERTX_H
 
 #include "bls/bls_wrapper.h"
+#include "hash.h"
 #include "netaddress.h"
 #include "primitives/transaction.h"
 #include <consensus/validation.h>
@@ -168,6 +169,17 @@ public:
     bool IsTriviallyValid(CValidationState& state) const;
 };
 
+// Preserve the original signature hash whenever V1 can encode the service.
+template <typename Payload>
+uint256 GetProTxSignatureHash(const Payload& pl)
+{
+    const int version = pl.addr.IsAddrV1Compatible() ? PROTOCOL_VERSION : (PROTOCOL_VERSION | ADDRV2_FORMAT);
+    return ::SerializeHash(pl, SER_GETHASH, version);
+}
+
+// Registrar updates and revocations have no service address.
+inline uint256 GetProTxSignatureHash(const ProUpRegPL& pl) { return ::SerializeHash(pl); }
+inline uint256 GetProTxSignatureHash(const ProUpRevPL& pl) { return ::SerializeHash(pl); }
 
 // If tx is a ProRegTx, return the collateral outpoint in outRet.
 bool GetProRegCollateral(const CTransactionRef& tx, COutPoint& outRet);

@@ -130,7 +130,7 @@ void CActiveDeterministicMasternodeManager::Init(const CBlockIndex* pindexTip)
     const int nHeight = pindexTip->nHeight + 1;
     if (!GetLocalAddress(info.service, nHeight)) {
         state = MASTERNODE_ERROR;
-        strError = "Can't detect valid external address. Please consider using the externalip configuration option if problem persists. Make sure to use an IPv4 address, or IPv6 after its start height.";
+        strError = "Can't detect valid external address. Please consider using the externalip configuration option if problem persists. Use IPv4, or IPv6 or a Tor v3 onion address after Mn_addresses activates.";
         LogPrintf("%s ERROR: %s\n", __func__, strError);
         return;
     }
@@ -150,9 +150,10 @@ void CActiveDeterministicMasternodeManager::Init(const CBlockIndex* pindexTip)
 
     LogPrintf("%s: proTxHash=%s, proTx=%s\n", __func__, dmn->proTxHash.ToString(), dmn->ToString());
 
-    // Local discovery prefers IPv4 even when we registered our IPv6 address.
+    // Local discovery prefers IPv4 even when we registered our IPv6 or onion address.
     const CService& registered = dmn->pdmnState->addr;
-    if (info.service != registered && registered.IsIPv6() && IsValidNetAddr(registered, nHeight) &&
+    if (info.service != registered && (registered.IsIPv6() || registered.IsTor()) &&
+        IsValidNetAddr(registered, nHeight) &&
         (IsLocal(registered) || (Params().IsRegTestNet() && registered.IsLocal() && registered.GetPort() == GetListenPort()))) {
         info.service = registered;
     }
@@ -165,17 +166,18 @@ void CActiveDeterministicMasternodeManager::Init(const CBlockIndex* pindexTip)
         return;
     }
 
-    // Check socket connectivity
-    const std::string& strService = info.service.ToString();
+    // Tor forwards inbound connections to our local listener.
+    const CService target = info.service.IsTor() ? LookupNumeric("127.0.0.1", GetListenPort()) : info.service;
+    const std::string strService = target.ToString();
     LogPrintf("%s: Checking inbound connection to '%s'\n", __func__, strService);
-    SOCKET hSocket = CreateSocket(info.service);
+    SOCKET hSocket = CreateSocket(target);
     if (hSocket == INVALID_SOCKET) {
         state = MASTERNODE_ERROR;
         strError = "DMN connectivity check failed, could not create socket to DMN running at " + strService;
         LogPrintf("%s -- ERROR: %s\n", __func__, strError);
         return;
     }
-    bool fConnected = ConnectSocketDirectly(info.service, hSocket, nConnectTimeout, true) && IsSelectableSocket(hSocket);
+    bool fConnected = ConnectSocketDirectly(target, hSocket, nConnectTimeout, true) && IsSelectableSocket(hSocket);
     CloseSocket(hSocket);
 
     if (!fConnected) {
@@ -243,10 +245,12 @@ void CActiveDeterministicMasternodeManager::UpdatedBlockTip(const CBlockIndex* p
 
 bool CActiveDeterministicMasternodeManager::IsValidNetAddr(const CService& addrIn, int nHeight)
 {
-    if (Params().IsRegTestNet()) return true;
+    if (Params().IsRegTestNet() && !addrIn.IsTor()) return true;
     if (!IsReachable(addrIn) || !addrIn.IsRoutable()) return false;
-    return addrIn.IsIPv4() || (addrIn.IsIPv6() && Params().GetConsensus().NetworkUpgradeActive(
-            nHeight, Consensus::UPGRADE_MN_ADDRESSES));
+    if (addrIn.IsIPv4()) return true;
+    const bool torV3 = addrIn.IsTor() && !addrIn.IsAddrV1Compatible();
+    return (addrIn.IsIPv6() || torV3) && Params().GetConsensus().NetworkUpgradeActive(
+            nHeight, Consensus::UPGRADE_MN_ADDRESSES);
 }
 
 

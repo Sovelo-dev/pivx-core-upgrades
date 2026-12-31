@@ -68,12 +68,14 @@ static const std::map<ProRegParam, std::string> mapParamHelp = {
             "%d. collateralIndex           (numeric, required) The collateral transaction output index.\n"
         },
         {ipAndPort_register,
-            "%d. \"ipAndPort\"             (string, required) IP and port in the form \"IP:PORT\".\n"
+            "%d. \"ipAndPort\"             (string, required) Service address in the form IP:PORT.\n"
+            "                                After Mn_addresses activates, [IPv6]:PORT and Tor v3 name.onion:PORT are also allowed.\n"
             "                                Must be unique on the network. Can be set to 0, which will require a ProUpServTx afterwards.\n"
         },
         {ipAndPort_update,
-            "%d. \"ipAndPort\"             (string, required) IP and port in the form \"IP:PORT\".\n"
-            "                                If set to an empty string, the currently active ip is reused.\n"
+            "%d. \"ipAndPort\"             (string, required) Service address in the form IP:PORT.\n"
+            "                                After Mn_addresses activates, [IPv6]:PORT and Tor v3 name.onion:PORT are also allowed.\n"
+            "                                If set to an empty string, the current service address is reused.\n"
         },
         {operatorPubKey_register,
             "%d. \"operatorPubKey\"       (string, required) The operator BLS public key. The BLS private key does not have to be known.\n"
@@ -311,7 +313,7 @@ static void SignSpecialTxPayloadByHash(const CMutableTransaction& tx, SpecialTxP
 {
     payload.vchSig.clear();
 
-    uint256 hash = ::SerializeHash(payload);
+    uint256 hash = GetProTxSignatureHash(payload);
     if (!CHashSigner::SignHash(hash, key, payload.vchSig)) {
         throw JSONRPCError(RPC_INTERNAL_ERROR, "failed to sign special tx payload");
     }
@@ -320,7 +322,7 @@ static void SignSpecialTxPayloadByHash(const CMutableTransaction& tx, SpecialTxP
 template<typename SpecialTxPayload>
 static void SignSpecialTxPayloadByHash(const CMutableTransaction& tx, SpecialTxPayload& payload, const CBLSSecretKey& key)
 {
-    payload.sig = key.Sign(::SerializeHash(payload));
+    payload.sig = key.Sign(GetProTxSignatureHash(payload));
     if (!payload.sig.IsValid()) {
         throw JSONRPCError(RPC_INTERNAL_ERROR, "failed to sign special tx payload");
     }
@@ -834,9 +836,9 @@ UniValue protx_update_service(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() < 2 || request.params.size() > 4) {
         throw std::runtime_error(
                 "protx_update_service \"proTxHash\" \"ipAndPort\" (\"operatorPayoutAddress\" \"operatorKey\")\n"
-                "\nCreates and sends a ProUpServTx to the network. This will update the IP address\n"
+                "\nCreates and sends a ProUpServTx to the network. This will update the service address\n"
                 "of a masternode, and/or the operator payout address.\n"
-                "If the IP is changed for a masternode that got PoSe-banned, the ProUpServTx will also revive this masternode.\n"
+                "If the service address is changed for a masternode that got PoSe-banned, the ProUpServTx will also revive this masternode.\n"
                 + HelpRequiringPassphrase(pwallet) + "\n"
                 "\nArguments:\n"
                 + GetHelpString(1, proTxHash)

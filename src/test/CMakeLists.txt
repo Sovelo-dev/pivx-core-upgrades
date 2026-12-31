@@ -146,6 +146,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/mnpayments_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/mempool_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/mn_ipv6_review_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mn_onion_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/merkle_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/merkleblock_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/miner_tests.cpp

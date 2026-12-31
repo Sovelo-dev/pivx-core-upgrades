@@ -186,6 +186,7 @@ TIERTWO_SCRIPTS = [
     'tiertwo_signing_session.py',               # ~ 390 sec
     'tiertwo_chainlocks.py',                    # ~ ??? sec
     'tiertwo_mn_ipv6.py',
+    'tiertwo_mn_onion.py',
     'tiertwo_deterministicmns.py',              # ~ 366 sec
     'tiertwo_governance_reorg.py',              # ~ 361 sec
     'tiertwo_masternode_activation.py',         # ~ 352 sec

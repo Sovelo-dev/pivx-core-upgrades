@@ -18,7 +18,7 @@ std::string ProRegPL::MakeSignString() const
     ss << EncodeDestination(keyIDVoting) << "|";
 
     // ... and also the full hash of the payload as a protection against malleability and replays
-    ss << ::SerializeHash(*this).ToString();
+    ss << GetProTxSignatureHash(*this).ToString();
 
     return ss.str();
 }

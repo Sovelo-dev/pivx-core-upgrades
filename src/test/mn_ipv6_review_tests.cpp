@@ -42,14 +42,27 @@ BOOST_FIXTURE_TEST_CASE(public_networks, BasicTestingSetup)
         };
 
         const auto ipv6 = LookupNumeric("2606:4700:4700::1111", port);
-        check(std::numeric_limits<int>::max(), ipv6, "bad-protx-ipaddr");
+        const auto onion = LookupNumeric("pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion", port);
+        BOOST_REQUIRE(onion.IsTor());
+        for (const auto& addr : {ipv6, onion}) {
+            check(std::numeric_limits<int>::max(), addr, "bad-protx-ipaddr");
+        }
         consensus.vUpgrades[Consensus::UPGRADE_MN_ADDRESSES].nActivationHeight = 100;
-        check(99, ipv6, "bad-protx-ipaddr");
-        check(100, ipv6, "bad-protx-inputs-hash");
-        check(100, CService(ipv6, port == mainPort ? mainPort + 1 : mainPort), "bad-protx-ipaddr-port");
+        for (const auto& addr : {ipv6, onion}) {
+            check(99, addr, "bad-protx-ipaddr");
+            check(100, addr, "bad-protx-inputs-hash");
+            check(100, CService(addr, port == mainPort ? mainPort + 1 : mainPort), "bad-protx-ipaddr-port");
+        }
+        const bool reachable = IsReachable(NET_ONION);
+        SetReachable(NET_ONION, true);
+        BOOST_CHECK(!CActiveDeterministicMasternodeManager::IsValidNetAddr(onion, 99));
+        BOOST_CHECK(CActiveDeterministicMasternodeManager::IsValidNetAddr(onion, 100));
+        BOOST_CHECK(!CActiveDeterministicMasternodeManager::IsValidNetAddr(LookupNumeric("5wyqrzbvrdsumnok.onion", port), 100));
+        SetReachable(NET_ONION, false);
+        BOOST_CHECK(!CActiveDeterministicMasternodeManager::IsValidNetAddr(onion, 100));
+        SetReachable(NET_ONION, reachable);
         for (const auto* host : {"::1", "fe80::1", "fc00::1", "fd12::1", "2001:db8::1",
-                                 "::ffff:192.168.1.1", "5wyqrzbvrdsumnok.onion",
-                                 "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion"}) {
+                                 "::ffff:192.168.1.1", "5wyqrzbvrdsumnok.onion"}) {
             check(100, LookupNumeric(host, port), "bad-protx-ipaddr");
         }
     }

@@ -186,7 +186,7 @@ static CMutableTransaction CreateProUpServTx(SimpleUTXOMap& utxos, const uint256
     const CScript& s = GetScriptForDestination(coinbaseKey.GetPubKey().GetID());
     FundTransaction(tx, utxos, s, s, 1 * COIN);
     pl.inputsHash = CalcTxInputsHash(tx);
-    pl.sig = operatorKey.Sign(::SerializeHash(pl));
+    pl.sig = operatorKey.Sign(GetProTxSignatureHash(pl));
     BOOST_ASSERT(pl.sig.IsValid());
     SetTxPayload(tx, pl);
     SignTransaction(tx, coinbaseKey);
@@ -350,6 +350,31 @@ BOOST_FIXTURE_TEST_CASE(protx_ipv6, TestChain400Setup)
     const std::string ipv6 = "2606:4700:4700::1111";
     const auto reg = registration(ipv6, 1001);
     const auto up = update(ipv6, 1001);
+    const std::string onion = "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion";
+    const auto onionReg = registration(onion, 1002);
+    const auto onionUp = update(onion, 1002);
+    ProRegPL regPayload;
+    ProUpServPL upPayload;
+    BOOST_REQUIRE(GetTxPayload(onionReg, regPayload));
+    BOOST_REQUIRE(GetTxPayload(onionUp, upPayload));
+    BOOST_CHECK_EQUAL(regPayload.nVersion, 1);
+    BOOST_CHECK_EQUAL(upPayload.nVersion, 1);
+    BOOST_CHECK(regPayload.addr == LookupNumeric(onion, 1002));
+    BOOST_CHECK(upPayload.addr == regPayload.addr);
+
+    const int v2 = PROTOCOL_VERSION | ADDRV2_FORMAT;
+    const auto regHash = ::SerializeHash(regPayload, SER_GETHASH, v2);
+    BOOST_CHECK(GetProTxSignatureHash(regPayload) == regHash);
+    BOOST_CHECK(GetProTxSignatureHash(upPayload) == ::SerializeHash(upPayload, SER_GETHASH, v2));
+    const auto message = regPayload.MakeSignString();
+    BOOST_CHECK_EQUAL(message.substr(message.rfind('|') + 1), regHash.ToString());
+
+    for (const auto& host : {std::string("1.1.1.1"), ipv6}) {
+        regPayload.addr = upPayload.addr = LookupNumeric(host, 1002);
+        BOOST_CHECK(GetProTxSignatureHash(regPayload) == ::SerializeHash(regPayload));
+        BOOST_CHECK(GetProTxSignatureHash(upPayload) == ::SerializeHash(upPayload));
+    }
+
     check(reg, nullptr, "");
     check(up, nullptr, "");
     const int mainPort = CreateChainParams(CBaseChainParams::MAIN)->GetDefaultPort();
@@ -365,16 +390,21 @@ BOOST_FIXTURE_TEST_CASE(protx_ipv6, TestChain400Setup)
             check(registration(host, 1001), prev, "");
             check(update(host, 1001), prev, "");
         }
-        for (const auto* host : {"5wyqrzbvrdsumnok.onion",
-                                 "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion"}) {
-            BOOST_REQUIRE(LookupNumeric(host, 1001).IsTor());
-            check(registration(host, 1001), prev, "bad-protx-ipaddr");
-            check(update(host, 1001), prev, "bad-protx-ipaddr");
-        }
+        const std::string oldOnion = "5wyqrzbvrdsumnok.onion";
+        BOOST_REQUIRE(LookupNumeric(oldOnion, 1001).IsTor());
+        check(registration(oldOnion, 1001), prev, "bad-protx-ipaddr");
+        check(update(oldOnion, 1001), prev, "bad-protx-ipaddr");
+        check(onionReg, prev, expected);
+        check(onionUp, prev, expected);
+        check(registration(onion, mainPort), prev, "bad-protx-ipaddr-port");
+        check(update(onion, mainPort), prev, "bad-protx-ipaddr-port");
         if (height < start) CreateAndProcessBlock({}, coinbaseKey);
     }
 
-    CreateAndProcessBlock({reg}, coinbaseKey);
+    CreateAndProcessBlock({reg, onionReg}, coinbaseKey);
+    BOOST_REQUIRE(deterministicMNManager->GetListAtChainTip().HasMN(onionReg.GetHash()));
+    check(onionUp, chainActive.Tip(), "bad-protx-dup-addr");
+    check(registration(onion, 1002), chainActive.Tip(), "bad-protx-dup-IP-address");
     BOOST_REQUIRE(deterministicMNManager->GetListAtChainTip().HasMN(reg.GetHash()));
     check(up, chainActive.Tip(), "bad-protx-dup-addr");
     check(registration(ipv6, 1001), chainActive.Tip(), "bad-protx-dup-IP-address");

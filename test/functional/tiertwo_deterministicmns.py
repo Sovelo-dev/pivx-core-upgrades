@@ -78,14 +78,29 @@ class DIP3Test(PivxTestFramework):
         self.connect_nodes(self.controllerPos, self.minerPos)
         self.sync_all()
 
+    def renew_connections(self, pos):
+        names = [peer["subver"] for peer in self.nodes[pos].getpeerinfo()]
+        for other in range(self.num_nodes):
+            if any("testnode%d" % other in name for name in names):
+                self.disconnect_nodes(pos, other)
+                self.connect_nodes(pos, other)
+
     def wait_until_mnsync_completed(self):
         SYNC_FINISHED = [999] * self.num_nodes
         synced = [-1] * self.num_nodes
         timeout = time.time() + 120
+        renew = time.time() + 40
         while synced != SYNC_FINISHED and time.time() < timeout:
             synced = [node.mnsync("status")["RequestedMasternodeAssets"]
                       for node in self.nodes]
             if synced != SYNC_FINISHED:
+                if time.time() > renew:
+                    # RegTest only: a peer that is not synced itself yet gives no answer, and the same
+                    # question comes again after ten minutes. On a new connection the node asks at once.
+                    for pos, phase in enumerate(synced):
+                        if phase != 999:
+                            self.renew_connections(pos)
+                    renew = time.time() + 40
                 time.sleep(5)
         if synced != SYNC_FINISHED:
             raise AssertionError("Unable to complete mnsync: %s" % str(synced))

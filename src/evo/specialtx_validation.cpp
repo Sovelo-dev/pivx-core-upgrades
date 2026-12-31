@@ -41,7 +41,8 @@ static bool CheckService(const CService& addr, const CBlockIndex* pindexPrev, CV
     }
 
     if (addr.IsIPv4()) return true;
-    if (!addr.IsIPv6() || (pindexPrev && !Params().GetConsensus().NetworkUpgradeActive(
+    const bool torV3 = addr.IsTor() && !addr.IsAddrV1Compatible();
+    if ((!addr.IsIPv6() && !torV3) || (pindexPrev && !Params().GetConsensus().NetworkUpgradeActive(
             pindexPrev->nHeight + 1, Consensus::UPGRADE_MN_ADDRESSES))) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-ipaddr");
     }
@@ -53,7 +54,7 @@ template <typename Payload>
 static bool CheckHashSig(const Payload& pl, const CKeyID& keyID, CValidationState& state)
 {
     std::string strError;
-    if (!CHashSigner::VerifyHash(::SerializeHash(pl), keyID, pl.vchSig, strError)) {
+    if (!CHashSigner::VerifyHash(GetProTxSignatureHash(pl), keyID, pl.vchSig, strError)) {
         return state.DoS(100, false, REJECT_INVALID, "bad-protx-sig", false, strError);
     }
     return true;
@@ -62,7 +63,7 @@ static bool CheckHashSig(const Payload& pl, const CKeyID& keyID, CValidationStat
 template <typename Payload>
 static bool CheckHashSig(const Payload& pl, const CBLSPublicKey& pubKey, CValidationState& state)
 {
-    if (!pl.sig.VerifyInsecure(pubKey, ::SerializeHash(pl))) {
+    if (!pl.sig.VerifyInsecure(pubKey, GetProTxSignatureHash(pl))) {
         return state.DoS(100, false, REJECT_INVALID, "bad-protx-sig", false);
     }
     return true;
