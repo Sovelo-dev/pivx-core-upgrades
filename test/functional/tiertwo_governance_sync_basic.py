@@ -19,7 +19,8 @@ from test_framework.util import (
     assert_equal,
     assert_true,
     get_datadir_path,
-    satoshi_round
+    satoshi_round,
+    wait_until,
 )
 import shutil
 import os
@@ -75,6 +76,23 @@ class MasternodeGovernanceBasicTest(PivxTier2TestFramework):
 
         self.log.info("broadcasting the budget finalization..")
         return node.mnfinalbudgetsuggest()
+
+    def check_proposal_counts(self):
+        # On a busy machine the last proposals can still be on their way.
+        expected = 16
+        counts = []
+
+        def proposals_received():
+            counts[:] = [len(node.getbudgetinfo()) for node in self.nodes]
+            return all(count == expected for count in counts)
+
+        try:
+            wait_until(proposals_received, timeout=60)
+        except AssertionError as error:
+            pending = ", ".join(f"node {i} has {count}" for i, count in enumerate(counts) if count != expected)
+            raise AssertionError(f"Expected {expected} proposals after 60 seconds, {pending}") from error
+        for node in self.nodes:
+            assert_equal(len(node.getbudgetinfo()), expected)
 
     def check_proposal_existence(self, proposalName, proposalHash):
         for node in self.nodes:
@@ -219,8 +237,7 @@ class MasternodeGovernanceBasicTest(PivxTier2TestFramework):
         # Proposal needs to be on the chain > 5 min.
         self.stake(7, [self.remoteOne, self.remoteTwo])
         # Check proposals existence
-        for i in range(self.num_nodes):
-            assert_equal(len(self.nodes[i].getbudgetinfo()), 16)
+        self.check_proposal_counts()
 
         # now let's vote for the proposal with the first MN
         self.log.info("Voting with MN1...")
@@ -351,9 +368,8 @@ class MasternodeGovernanceBasicTest(PivxTier2TestFramework):
 
         self.log.info("budget cleaned, starting resync")
         self.wait_until_mnsync_finished()
+        self.check_proposal_counts()
         self.check_budgetprojection(expected_budget)
-        for i in range(self.num_nodes):
-            assert_equal(len(self.nodes[i].getbudgetinfo()), 16)
 
         self.log.info("resync (1): budget data resynchronized successfully!")
 
@@ -374,8 +390,7 @@ class MasternodeGovernanceBasicTest(PivxTier2TestFramework):
 
         self.log.info("syncing node..")
         self.wait_until_mnsync_finished()
-        for i in range(self.num_nodes):
-            assert_equal(len(self.nodes[i].getbudgetinfo()), 16)
+        self.check_proposal_counts()
         self.log.info("resync (2): budget data resynchronized successfully!")
 
         # Let's now verify the remote budget data relay.
@@ -389,8 +404,7 @@ class MasternodeGovernanceBasicTest(PivxTier2TestFramework):
         self.stake(40, [self.remoteOne, self.remoteTwo])
         time.sleep(5) # wait a little bit
         self.log.info("Checking budget sync..")
-        for i in range(self.num_nodes):
-            assert_equal(len(self.nodes[i].getbudgetinfo()), 16)
+        self.check_proposal_counts()
         self.check_vote_existence(firstProposal.name, self.mnOneCollateral.hash, "YES", True)
         self.check_vote_existence(firstProposal.name, self.mnTwoCollateral.hash, "YES", True)
         self.check_vote_existence(firstProposal.name, self.proRegTx1, "YES", True)

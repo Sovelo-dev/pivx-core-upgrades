@@ -101,10 +101,12 @@ class MasternodeCompatibilityTest(PivxTier2TestFramework):
         # add two more nodes to the network
         self.remoteDMN2 = self.nodes[self.remoteDMN2Pos]
         self.remoteDMN3 = self.nodes[self.remoteDMN3Pos]
-        # add more direct connections to the miner
+        # Connect every masternode of this test to the miner, so that new blocks reach it directly.
         self.connect_nodes(self.minerPos, 2)
         self.connect_nodes(self.remoteTwoPos, 0)
+        self.connect_nodes(self.remoteDMN1Pos, 0)
         self.connect_nodes(self.remoteDMN2Pos, 0)
+        self.connect_nodes(self.remoteDMN3Pos, 0)
         self.sync_all()
 
         # check mn list from miner
