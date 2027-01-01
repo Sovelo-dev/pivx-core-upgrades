@@ -148,6 +148,7 @@ BITCOIN_CORE_H = \
   amount.h \
   base58.h \
   bip38.h \
+  blockfilter.h \
   bloom.h \
   blocksignature.h \
   bls/bls_batchverifier.h \
@@ -318,6 +319,7 @@ BITCOIN_CORE_H = \
   unordered_lru_cache.h \
   util/asmap.h \
   util/blockstatecatcher.h \
+  util/golombrice.h \
   util/system.h \
   util/macros.h \
   util/string.h \
@@ -358,6 +360,7 @@ libbitcoin_server_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 libbitcoin_server_a_SOURCES = \
   addrdb.cpp \
   addrman.cpp \
+  blockfilter.cpp \
   bloom.cpp \
   blocksignature.cpp \
   bls/bls_ies.cpp \

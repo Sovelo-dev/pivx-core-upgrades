@@ -16,12 +16,77 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
 #include <utility>
 #include <vector>
+
+// Bit streams adapted from Bitcoin Core 0.21.0 (MIT).
+template <typename Stream>
+class BitStreamWriter
+{
+    Stream& m_stream;
+    uint8_t m_byte{0};
+    int m_used{0};
+
+public:
+    explicit BitStreamWriter(Stream& stream) : m_stream(stream) {}
+    ~BitStreamWriter() { Flush(); }
+
+    /** Write the low nbits, most significant bit first. */
+    void Write(uint64_t data, int nbits)
+    {
+        if (nbits < 0 || nbits > 64) throw std::out_of_range("Invalid bit count");
+        while (nbits > 0) {
+            const int take = std::min(8 - m_used, nbits);
+            nbits -= take;
+            m_used += take;
+            const uint8_t bits = (data >> nbits) & ((1U << take) - 1);
+            m_byte |= bits << (8 - m_used);
+            if (m_used == 8) Flush();
+        }
+    }
+
+    void Flush()
+    {
+        if (m_used == 0) return;
+        const uint8_t byte = m_byte;
+        m_byte = 0;
+        m_used = 0;
+        m_stream.write(reinterpret_cast<const char*>(&byte), 1);
+    }
+};
+
+template <typename Stream>
+class BitStreamReader
+{
+    Stream& m_stream;
+    uint8_t m_byte{0};
+    int m_left{0};
+
+public:
+    explicit BitStreamReader(Stream& stream) : m_stream(stream) {}
+
+    uint64_t Read(int nbits)
+    {
+        if (nbits < 0 || nbits > 64) throw std::out_of_range("Invalid bit count");
+        uint64_t result = 0;
+        while (nbits > 0) {
+            if (m_left == 0) {
+                m_stream.read(reinterpret_cast<char*>(&m_byte), 1);
+                m_left = 8;
+            }
+            const int take = std::min(m_left, nbits);
+            m_left -= take;
+            nbits -= take;
+            result = (result << take) | ((m_byte >> m_left) & ((1U << take) - 1));
+        }
+        return result;
+    }
+};
 
 template<typename Stream>
 class OverrideStream

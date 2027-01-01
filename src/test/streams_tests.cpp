@@ -4,6 +4,7 @@
 
 #include "random.h"
 #include "streams.h"
+#include "utilstrencodings.h"
 #include "test/test_pivx.h"
 
 #include <boost/test/unit_test.hpp>
@@ -305,6 +306,42 @@ BOOST_AUTO_TEST_CASE(streams_buffered_file_rand)
         }
     }
     fs::remove("streams_test_tmp");
+}
+
+BOOST_AUTO_TEST_CASE(bit_stream)
+{
+    CDataStream stream(SER_NETWORK, 0);
+    const int widths[] = {1, 2, 3, 4, 5, 6, 7, 16};
+    const uint64_t values[] = {0, 2, 6, 11, 1, 32, 7, 30497};
+    {
+        BitStreamWriter<CDataStream> writer(stream);
+        BOOST_CHECK_THROW(writer.Write(0, -1), std::out_of_range);
+        BOOST_CHECK_THROW(writer.Write(0, 65), std::out_of_range);
+        writer.Write(UINT64_MAX, 0);
+        for (int i = 0; i < 8; ++i) writer.Write(values[i], widths[i]);
+    }
+    BOOST_CHECK_EQUAL(HexStr(std::vector<char>(stream.begin(), stream.end())), "5ac300777210");
+    BitStreamReader<CDataStream> reader(stream);
+    BOOST_CHECK_THROW(reader.Read(-1), std::out_of_range);
+    BOOST_CHECK_THROW(reader.Read(65), std::out_of_range);
+    BOOST_CHECK_EQUAL(reader.Read(0), 0U);
+    for (int i = 0; i < 8; ++i) BOOST_CHECK_EQUAL(reader.Read(widths[i]), values[i]);
+    BOOST_CHECK_THROW(reader.Read(8), std::ios_base::failure);
+}
+
+BOOST_AUTO_TEST_CASE(bit_stream_flush)
+{
+    CDataStream stream(SER_NETWORK, 0);
+    BitStreamWriter<CDataStream> writer(stream);
+    writer.Write(0xfe, 3);
+    writer.Write(0x123456789abcdef0ULL, 64);
+    writer.Flush();
+    writer.Flush();
+    BOOST_CHECK_EQUAL(stream.size(), 9U);
+    BitStreamReader<CDataStream> reader(stream);
+    BOOST_CHECK_EQUAL(reader.Read(3), 6U);
+    BOOST_CHECK_EQUAL(reader.Read(64), 0x123456789abcdef0ULL);
+    BOOST_CHECK_EQUAL(reader.Read(5), 0U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
