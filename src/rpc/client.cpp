@@ -57,6 +57,8 @@ static const CRPCConvertParam vRPCConvertParams[] = {
     { "getblock", 1, "verbose" },
     { "getcompactblocks", 0, "start_height" },
     { "getcompactblocks", 1, "count" },
+    { "getblockfilters", 0, "start_height" },
+    { "getblockfilters", 1, "count" },
     { "getcompactmempool", 0, "known" },
     { "getblockhash", 0, "height" },
     { "getblockheader", 1, "verbose" },

@@ -5,10 +5,12 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
+#include "blockfilter.h"
 #include "budget/budgetmanager.h"
 #include "chainparams.h"
 #include "checkpoints.h"
 #include "clientversion.h"
+#include "consensus/merkle.h"
 #include "consensus/upgrades.h"
 #include "core_io.h"
 #include "hash.h"
@@ -26,6 +28,7 @@
 #include "undo.h"
 #include "sync.h"
 #include "txdb.h"
+#include "undo.h"
 #include "util/system.h"
 #include "utilmoneystr.h"
 #include "utilstrencodings.h"
@@ -256,6 +259,35 @@ UniValue getbestsaplinganchor(const JSONRPCRequest& request)
     return pcoinsTip->GetBestAnchor().ToString();
 }
 
+static std::vector<const CBlockIndex*> GetBlockRange(const UniValue& params)
+{
+    int32_t start, count = 1;
+    if (!params[0].isNum() || !ParseInt32(params[0].getValStr(), &start) || start < 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected a non-negative integer start_height");
+    if (params.size() > 1 &&
+        (!params[1].isNum() || !ParseInt32(params[1].getValStr(), &count) || count < 1 || count > 1000))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an integer count from 1 to 1000");
+
+    std::vector<const CBlockIndex*> blocks;
+    {
+        LOCK(cs_main);
+        const int tip = chainActive.Height();
+        if (start > tip)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Block height out of range");
+        for (int i = 0; i < count && i <= tip - start; ++i)
+            blocks.push_back(chainActive[start + i]);
+    }
+    return blocks;
+}
+
+// The last returned block fixes the ancestry of the whole response.
+static void CheckRangeIsActive(const CBlockIndex* last)
+{
+    LOCK(cs_main);
+    if (!chainActive.Contains(last))
+        throw JSONRPCError(RPC_MISC_ERROR, "The chain changed, try again");
+}
+
 static constexpr size_t MAX_COMPACT_ITEMS = 20000;
 
 UniValue getcompactblocks(const JSONRPCRequest& request)
@@ -284,23 +316,7 @@ UniValue getcompactblocks(const JSONRPCRequest& request)
             HelpExampleCli("getcompactblocks", "100 10") +
             HelpExampleRpc("getcompactblocks", "100, 10"));
 
-    int32_t start, count = 1;
-    if (!request.params[0].isNum() || !ParseInt32(request.params[0].getValStr(), &start) || start < 0)
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected a non-negative integer start_height");
-    if (request.params.size() == 2 &&
-        (!request.params[1].isNum() || !ParseInt32(request.params[1].getValStr(), &count) || count < 1 || count > 1000))
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an integer count from 1 to 1000");
-
-    std::vector<const CBlockIndex*> blocks;
-    {
-        LOCK(cs_main);
-        const int tip = chainActive.Height();
-        if (start > tip)
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "Block height out of range");
-        for (int i = 0; i < count && i <= tip - start; ++i)
-            blocks.push_back(chainActive[start + i]);
-    }
-
+    const auto blocks = GetBlockRange(request.params);
     UniValue result(UniValue::VARR);
     size_t items = 0;
     for (const auto* pindex : blocks) {
@@ -324,12 +340,75 @@ UniValue getcompactblocks(const JSONRPCRequest& request)
         if (items >= MAX_COMPACT_ITEMS) break;
     }
 
-    // The last returned block fixes the ancestry of the whole response.
-    {
-        LOCK(cs_main);
-        if (!chainActive.Contains(blocks[result.size() - 1]))
-            throw JSONRPCError(RPC_MISC_ERROR, "The chain changed, try again");
+    CheckRangeIsActive(blocks[result.size() - 1]);
+    return result;
+}
+
+static constexpr size_t MAX_FILTER_READ_BYTES = 10000000;
+
+static std::vector<std::pair<const CBlockIndex*, GCSFilter>> ReadBlockFilters(const UniValue& params)
+{
+    std::vector<std::pair<const CBlockIndex*, GCSFilter>> filters;
+    size_t bytes = 0;
+    for (const auto* pindex : GetBlockRange(params)) {
+        CBlock block;
+        bool mutated = false;
+        if (!ReadBlockFromDisk(block, pindex) || BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated)
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block from disk");
+
+        CBlockUndo undo;
+        if (pindex->nHeight > 0 && (!UndoReadFromDisk(undo, pindex) || undo.vtxundo.size() + 1 != block.vtx.size()))
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read undo data from disk");
+
+        filters.emplace_back(pindex, BasicBlockFilter(block, undo));
+        bytes += ::GetSerializeSize(block, CLIENT_VERSION) + ::GetSerializeSize(undo, CLIENT_VERSION);
+        if (bytes >= MAX_FILTER_READ_BYTES) break;
     }
+    CheckRangeIsActive(filters.back().first);
+    return filters;
+}
+
+UniValue getblockfilters(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "getblockfilters start_height ( count )\n"
+            "\nReturn BIP 158 basic filters for public payments on the active chain.\n"
+            "No wallet or index is required. For private payments use getcompactblocks.\n"
+            "\nArguments\n"
+            "1. start_height  (integer, required) First block, from 0 through the tip.\n"
+            "2. count         (integer, optional, default 1) From 1 to 1000 blocks.\n"
+            "\nResult\n"
+            "An object with previousblockhash (omitted at height 0) and filters, an array\n"
+            "in height order. Each entry has height, hash and filter (hex). The filter key\n"
+            "is the last 16 bytes of the displayed block hash in reverse order.\n"
+            "The list stops at the tip or after the block that brings the total size of\n"
+            "blocks and undo data to 10000000 bytes or more. If fewer blocks arrive than\n"
+            "requested, continue at the next height. If previousblockhash differs from\n"
+            "your last hash, the chain changed. Go back several blocks and try again.\n"
+            "\nSearch for whole scripts in every form of a key (ordinary address, public\n"
+            "key and exchange address). Cold stakes have two forms and need both key hashes.\n"
+            "A match can occur by chance. Load the block and check it.\n"
+            "The node does not learn your addresses from this request. It sees which blocks\n"
+            "you load and can guess addresses over time. Load blocks from different nodes.\n"
+            "\nExamples\n" +
+            HelpExampleCli("getblockfilters", "100 10") +
+            HelpExampleRpc("getblockfilters", "100, 10"));
+
+    const auto filters = ReadBlockFilters(request.params);
+    UniValue result(UniValue::VOBJ);
+    const auto* previous = filters.front().first->pprev;
+    if (previous)
+        result.pushKV("previousblockhash", previous->GetBlockHash().GetHex());
+    UniValue list(UniValue::VARR);
+    for (const auto& item : filters) {
+        UniValue entry(UniValue::VOBJ);
+        entry.pushKV("height", item.first->nHeight);
+        entry.pushKV("hash", item.first->GetBlockHash().GetHex());
+        entry.pushKV("filter", HexStr(item.second.GetEncoded()));
+        list.push_back(entry);
+    }
+    result.pushKV("filters", list);
     return result;
 }
 
@@ -2005,6 +2084,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getbestsaplinganchor",   &getbestsaplinganchor,   true,  {} },
     { "blockchain",         "getsaplingtreestate",    &getsaplingtreestate,    true,  {"hash_or_height"} },
     { "blockchain",         "getcompactblocks",       &getcompactblocks,       true,  {"start_height","count"} },
+    { "blockchain",         "getblockfilters",        &getblockfilters,        true,  {"start_height","count"} },
     { "blockchain",         "getcompactmempool",      &getcompactmempool,      true,  {"known"} },
     { "blockchain",         "getblock",               &getblock,               true,  {"blockhash","verbose|verbosity"} },
     { "blockchain",         "getblockchaininfo",      &getblockchaininfo,      true,  {} },

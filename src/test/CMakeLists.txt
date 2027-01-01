@@ -126,6 +126,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/bip32_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/blockfilter_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/blockfilter_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/blockfilter_rpc_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/bloom_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/bls_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/checkblock_tests.cpp

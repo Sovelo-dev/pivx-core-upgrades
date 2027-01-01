@@ -86,6 +86,13 @@ BOOST_AUTO_TEST_CASE(compact_sapling_transaction)
     BOOST_CHECK_EQUAL(params[1].get_int(), 1000);
 }
 
+BOOST_AUTO_TEST_CASE(blockfilter_arguments)
+{
+    const UniValue params = RPCConvertValues("getblockfilters", {"0", "1000"});
+    BOOST_CHECK_EQUAL(params[0].get_int(), 0);
+    BOOST_CHECK_EQUAL(params[1].get_int(), 1000);
+}
+
 BOOST_AUTO_TEST_CASE(supply_change_arguments)
 {
     const UniValue params = RPCConvertValues("getsupplychange", {"1440", "5000000"});
