@@ -9,6 +9,8 @@ Running
 ---------------------
 The following are some helpful notes on how to run PIVX Core on your native platform.
 
+See [RPC logins](rpc-logins.md) to limit the commands a program can use.
+
 ### Unix
 
 Unpack the files into a directory and run:

@@ -17,7 +17,12 @@
 #include "util/system.h"
 #include "utilstrencodings.h"
 
-#include <boost/algorithm/string.hpp> // boost::trim
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <set>
+
+#include <boost/algorithm/string.hpp>
 
 /** Simple one-shot callback timer to be used by the RPC mechanism to e.g.
  * re-lock the wellet.
@@ -61,6 +66,41 @@ static std::string strRPCUserColonPass;
 /* Stored RPC timer interface (for unregistration) */
 static std::unique_ptr<HTTPRPCTimerInterface> httpRPCTimerInterface;
 
+// Set during authentication setup, before HTTP workers start.
+static std::map<std::string, std::set<std::string>> rpc_whitelist;
+static bool rpc_whitelist_default;
+static Mutex rpc_refusals_mutex;
+static std::set<std::string> rpc_refusals GUARDED_BY(rpc_refusals_mutex);
+
+static bool RPCMethodAllowed(const std::string& user, const std::string& method)
+{
+    const auto it = rpc_whitelist.find(user);
+    return it == rpc_whitelist.end() ? !rpc_whitelist_default : it->second.count(method) != 0;
+}
+
+static UniValue RPCPermissionError(const JSONRPCRequest& request)
+{
+    const bool unlisted = !rpc_whitelist.count(request.authUser);
+    const auto& method = request.strMethod;
+    // Keep arbitrary method names out of the log and the set of seen lines.
+    const std::string reason = unlisted ? "any methods" :
+        tableRPC[method] ? "method " + method : "an unknown method";
+    const std::string line = strprintf("RPC User %s not allowed to call %s", SanitizeString(request.authUser), reason);
+    bool first;
+    {
+        LOCK(rpc_refusals_mutex);
+        first = rpc_refusals.insert(line).second;
+    }
+    if (first) {
+        LogPrintf("%s\n", line);
+    } else {
+        LogPrint(BCLog::RPC, "%s\n", line);
+    }
+    return JSONRPCError(RPC_METHOD_NOT_PERMITTED, unlisted ?
+        "User is not permitted to call any methods" :
+        "User is not permitted to call method '" + method + "'");
+}
+
 static void JSONErrorReply(HTTPRequest* req, UniValue objError, const JSONRPCRequest& jreq)
 {
     // Send error reply from json-rpc error object
@@ -71,6 +111,8 @@ static void JSONErrorReply(HTTPRequest* req, UniValue objError, const JSONRPCReq
         nStatus = HTTP_BAD_REQUEST;
     else if (code == RPC_METHOD_NOT_FOUND)
         nStatus = HTTP_NOT_FOUND;
+    else if (code == RPC_METHOD_NOT_PERMITTED)
+        nStatus = HTTP_FORBIDDEN;
 
     std::string strReply = JSONRPCReplyObj(NullUniValue, std::move(objError), jreq.id, jreq.m_json_version).write() + "\n";
 
@@ -186,7 +228,13 @@ static bool HTTPReq_JSONRPC(HTTPRequest* req, const std::string &)
             // 2.0 behavior is to catch exceptions and return HTTP success with
             // RPC errors, as long as there is not an actual HTTP server error.
             const bool catch_errors{jreq.m_json_version == JSONRPCVersion::V2};
-            reply = JSONRPCExec(jreq, catch_errors);
+            if (RPCMethodAllowed(jreq.authUser, jreq.strMethod)) {
+                reply = JSONRPCExec(jreq, catch_errors);
+            } else {
+                UniValue error = RPCPermissionError(jreq);
+                if (!catch_errors) throw error;
+                reply = JSONRPCReplyObj(NullUniValue, std::move(error), jreq.id, jreq.m_json_version);
+            }
 
             if (jreq.IsNotification()) {
                 // Even though we do execute notifications, we do not respond to them
@@ -196,7 +244,19 @@ static bool HTTPReq_JSONRPC(HTTPRequest* req, const std::string &)
 
         // array of requests
         } else if (valRequest.isArray()) {
-            // Execute each request
+            // Use the same lookup as parse(), including for duplicate fields.
+            // No command may run before the whole batch has been checked.
+            bool refused = false;
+            if (rpc_whitelist_default || rpc_whitelist.count(jreq.authUser)) {
+                for (const auto& entry : valRequest.getValues()) {
+                    const auto& method = find_value(entry, "method");
+                    if (method.isStr() && !RPCMethodAllowed(jreq.authUser, method.get_str())) {
+                        refused = true;
+                        break;
+                    }
+                }
+            }
+
             reply = UniValue::VARR;
             for (size_t i{0}; i < valRequest.size(); ++i) {
                 // Batches never throw HTTP errors, they are always just included
@@ -205,7 +265,14 @@ static bool HTTPReq_JSONRPC(HTTPRequest* req, const std::string &)
                 UniValue response;
                 try {
                     item.parse(valRequest[i]);
-                    response = JSONRPCExec(item, /*catch_errors=*/true);
+                    if (refused) {
+                        UniValue error = RPCMethodAllowed(item.authUser, item.strMethod) ?
+                            JSONRPCError(RPC_REQUEST_NOT_EXECUTED, "Not executed because the batch includes methods the user is not permitted to call") :
+                            RPCPermissionError(item);
+                        response = JSONRPCReplyObj(NullUniValue, std::move(error), item.id, item.m_json_version);
+                    } else {
+                        response = JSONRPCExec(item, /*catch_errors=*/true);
+                    }
                     if (item.IsNotification()) continue;
                 } catch (UniValue& e) {
                     response = JSONRPCReplyObj(NullUniValue, std::move(e), item.id, item.m_json_version);
@@ -236,6 +303,65 @@ static bool HTTPReq_JSONRPC(HTTPRequest* req, const std::string &)
     return true;
 }
 
+static bool InitRPCWhitelist()
+{
+    rpc_whitelist.clear();
+    {
+        LOCK(rpc_refusals_mutex);
+        rpc_refusals.clear();
+    }
+    const auto entries = gArgs.GetArgs("-rpcwhitelist");
+    rpc_whitelist_default = gArgs.GetBoolArg("-rpcwhitelistdefault", !entries.empty());
+    if (entries.empty() && !rpc_whitelist_default) return true;
+
+    std::set<std::string> users{strRPCUserColonPass.substr(0, strRPCUserColonPass.find(':'))};
+    for (const auto& auth : gArgs.GetArgs("-rpcauth")) {
+        std::vector<std::string> fields;
+        boost::split(fields, auth, boost::is_any_of(":$"));
+        if (fields.size() == 3) users.insert(fields.front());
+    }
+
+    for (const auto& entry : entries) {
+        const auto colon = entry.find(':');
+        const std::string user = entry.substr(0, colon);
+        if (!users.count(user)) {
+            uiInterface.ThreadSafeMessageBox(
+                strprintf("Invalid -rpcwhitelist: there is no login %s", SanitizeString(user)),
+                "", CClientUIInterface::MSG_ERROR);
+            return false;
+        }
+        std::set<std::string> methods;
+        if (colon != std::string::npos) {
+            std::vector<std::string> names;
+            const auto list = entry.substr(colon + 1);
+            boost::split(names, list, boost::is_any_of(", "), boost::token_compress_on);
+            for (const auto& name : names) {
+                if (name.empty()) continue;
+                if (!tableRPC[name]) {
+                    LogPrintf("Warning: unknown RPC method %s in -rpcwhitelist for %s\n", SanitizeString(name), SanitizeString(user));
+                }
+                methods.insert(name);
+            }
+        }
+        auto it = rpc_whitelist.find(user);
+        if (it == rpc_whitelist.end()) {
+            rpc_whitelist.emplace(user, std::move(methods));
+        } else {
+            std::set<std::string> common;
+            std::set_intersection(methods.begin(), methods.end(), it->second.begin(), it->second.end(),
+                                  std::inserter(common, common.end()));
+            it->second = std::move(common);
+        }
+    }
+
+    for (const auto& entry : rpc_whitelist) {
+        LogPrintf("RPC User %s allowed to call %s\n", SanitizeString(entry.first),
+                  entry.second.empty() ? "no methods" : SanitizeString(boost::join(entry.second, ", ")));
+    }
+    LogPrintf("RPC users without a list may call %s\n", rpc_whitelist_default ? "no methods" : "all methods");
+    return true;
+}
+
 static bool InitRPCAuthentication()
 {
     if (gArgs.GetArg("-rpcpassword", "") == "")
@@ -251,7 +377,7 @@ static bool InitRPCAuthentication()
         LogPrintf("Config options rpcuser and rpcpassword will soon be deprecated. Locally-run instances may remove rpcuser to use cookie-based auth, or may be replaced with rpcauth. Please see share/rpcuser for rpcauth auth generation.\n");
         strRPCUserColonPass = gArgs.GetArg("-rpcuser", "") + ":" + gArgs.GetArg("-rpcpassword", "");
     }
-    return true;
+    return InitRPCWhitelist();
 }
 
 bool StartHTTPRPC()

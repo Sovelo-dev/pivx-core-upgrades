@@ -135,6 +135,8 @@ BASE_SCRIPTS= [
 
     # vv Tests less than 60s vv
     'rpc_users.py',
+    'rpc_whitelist.py',
+    'rpc_whitelist_review.py',
     'wallet_labels.py',                         # ~ 57 sec
     'rpc_signmessage.py',                       # ~ 54 sec
     'p2p_leak.py',                              # ~ 54 sec

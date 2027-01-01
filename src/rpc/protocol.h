@@ -54,6 +54,9 @@ enum RPCErrorCode {
     RPC_IN_WARMUP                       = -28, //! Client still warming up
     RPC_METHOD_DEPRECATED               = -32, //! RPC method is deprecated
 
+    RPC_METHOD_NOT_PERMITTED            = -38, //! Login may not call this method
+    RPC_REQUEST_NOT_EXECUTED            = -39, //! Another method in the batch was refused
+
     //! Aliases for backward compatibility
     RPC_TRANSACTION_ERROR               = RPC_VERIFY_ERROR,
     RPC_TRANSACTION_REJECTED            = RPC_VERIFY_REJECTED,
