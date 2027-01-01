@@ -37,6 +37,9 @@ class CWallet;
 
 #include <stdint.h>
 #include <univalue.h>
+#include <algorithm>
+#include <iterator>
+#include <set>
 #include <numeric>
 #include <condition_variable>
 
@@ -250,6 +253,8 @@ UniValue getbestsaplinganchor(const JSONRPCRequest& request)
     return pcoinsTip->GetBestAnchor().ToString();
 }
 
+static constexpr size_t MAX_COMPACT_ITEMS = 20000;
+
 UniValue getcompactblocks(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
@@ -313,7 +318,7 @@ UniValue getcompactblocks(const JSONRPCRequest& request)
             items += AppendCompactSaplingTx(*block.vtx[i], i, vtx);
         entry.pushKV("vtx", vtx);
         result.push_back(entry);
-        if (items >= 20000) break;
+        if (items >= MAX_COMPACT_ITEMS) break;
     }
 
     // The last returned block fixes the ancestry of the whole response.
@@ -322,6 +327,78 @@ UniValue getcompactblocks(const JSONRPCRequest& request)
         if (!chainActive.Contains(blocks[result.size() - 1]))
             throw JSONRPCError(RPC_MISC_ERROR, "The chain changed, try again");
     }
+    return result;
+}
+
+UniValue getcompactmempool(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 1)
+        throw std::runtime_error(
+            "getcompactmempool ( known )\n"
+            "\nReturn pending shielded transactions for local scanning. No wallet is required.\n"
+            "A pending payment can still disappear. The node sees your request and which\n"
+            "transactions you already know, but not which coins are yours.\n"
+            "\nArguments\n"
+            "1. known  (array, optional, default []) Up to 20000 txids to omit.\n"
+            "\nResult\n"
+            "  height, hash   Chain tip at the time of the mempool snapshot.\n"
+            "  vtx            Compact transactions as in getcompactblocks, sorted by txid.\n"
+            "                 The index starts at zero in each reply.\n"
+            "  complete       False if the size limit left out any matching transactions.\n"
+            "                 The limit is the one of getcompactblocks, 20000 in total.\n"
+            "                 Add the returned txids to known and ask again.\n"
+            "\nExamples\n" +
+            HelpExampleCli("getcompactmempool", "'[]'") +
+            HelpExampleRpc("getcompactmempool", "[]"));
+
+    std::set<uint256> known;
+    if (request.params.size() == 1) {
+        const UniValue& ids = request.params[0];
+        if (!ids.isArray() || ids.size() > MAX_COMPACT_ITEMS)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an array of at most 20000 known txids");
+        for (const auto& id : ids.getValues()) {
+            if (!id.isStr())
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected a txid string");
+            known.insert(ParseHashV(id, "txid"));
+        }
+    }
+
+    int height;
+    uint256 hash;
+    std::vector<CTransactionRef> txs;
+    {
+        LOCK2(cs_main, mempool.cs);
+        const CBlockIndex* tip = chainActive.Tip();
+        if (!tip) throw JSONRPCError(RPC_MISC_ERROR, "No chain tip available");
+        height = tip->nHeight;
+        hash = tip->GetBlockHash();
+        txs.reserve(mempool.mapTx.size());
+        for (const auto& entry : mempool.mapTx)
+            txs.push_back(entry.GetSharedTx());
+    }
+
+    txs.erase(std::remove_if(txs.begin(), txs.end(), [&](const CTransactionRef& tx) {
+        return !tx->IsShieldedTx() || known.count(tx->GetHash());
+    }), txs.end());
+    // GetHex prints the bytes in reverse order.
+    std::sort(txs.begin(), txs.end(), [](const CTransactionRef& a, const CTransactionRef& b) {
+        const auto& x = a->GetHash();
+        const auto& y = b->GetHash();
+        return std::lexicographical_compare(std::make_reverse_iterator(x.end()), std::make_reverse_iterator(x.begin()),
+                                            std::make_reverse_iterator(y.end()), std::make_reverse_iterator(y.begin()));
+    });
+
+    UniValue vtx(UniValue::VARR);
+    size_t items = 0;
+    for (const auto& tx : txs) {
+        items += AppendCompactSaplingTx(*tx, vtx.size(), vtx);
+        if (items >= MAX_COMPACT_ITEMS) break;
+    }
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("height", height);
+    result.pushKV("hash", hash.GetHex());
+    result.pushKV("complete", vtx.size() == txs.size());
+    result.pushKV("vtx", vtx);
     return result;
 }
 
@@ -1834,6 +1911,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getbestsaplinganchor",   &getbestsaplinganchor,   true,  {} },
     { "blockchain",         "getsaplingtreestate",    &getsaplingtreestate,    true,  {"hash_or_height"} },
     { "blockchain",         "getcompactblocks",       &getcompactblocks,       true,  {"start_height","count"} },
+    { "blockchain",         "getcompactmempool",      &getcompactmempool,      true,  {"known"} },
     { "blockchain",         "getblock",               &getblock,               true,  {"blockhash","verbose|verbosity"} },
     { "blockchain",         "getblockchaininfo",      &getblockchaininfo,      true,  {} },
     { "blockchain",         "getbestchainlock",       &getbestchainlock,       true,  {} },

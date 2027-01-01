@@ -113,6 +113,8 @@ BITCOIN_TESTS =\
   test/coins_tests.cpp \
   test/compactblocks_limit_review_tests.cpp \
   test/compactblocks_review_tests.cpp \
+  test/compactmempool_review_tests.cpp \
+  test/compactmempool_tests.cpp \
   test/convertbits_tests.cpp \
   test/compress_tests.cpp \
   test/crypto_tests.cpp \
