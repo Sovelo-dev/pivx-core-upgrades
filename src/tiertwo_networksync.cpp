@@ -16,6 +16,8 @@
 #include "streams.h" // for CDataStream
 #include "tiertwo/tiertwo_sync_state.h"
 
+// Only the regression test network uses this retry interval.
+static constexpr int64_t REGTEST_SYNC_RETRY_SECONDS = 10;
 
 // Update in-flight message status if needed
 bool CMasternodeSync::UpdatePeerSyncState(const NodeId& id, const char* msg, const int nextSyncStatus)
@@ -170,44 +172,17 @@ void CMasternodeSync::PushMessage(CNode* pnode, const char* msg, Args&&... args)
 template <typename... Args>
 void CMasternodeSync::RequestDataTo(CNode* pnode, const char* msg, bool forceRequest, Args&&... args)
 {
-    const auto& it = peersSyncState.find(pnode->GetId());
-    bool exist = it != peersSyncState.end();
-    if (!exist || forceRequest) {
-        // Erase it if this is a forced request
-        if (exist) {
-            peersSyncState.at(pnode->GetId()).mapMsgData.erase(msg);
-        }
-        // send the message
-        PushMessage(pnode, msg, std::forward<Args>(args)...);
-
-        // Add data to the tier two peers sync state
-        TierTwoPeerData peerData;
-        peerData.mapMsgData.emplace(msg, std::make_pair(GetTime(), false));
-        peersSyncState.emplace(pnode->GetId(), peerData);
-    } else {
-        // Check if we have sent the message or not
-        TierTwoPeerData& peerData = it->second;
-        const auto& msgMapIt = peerData.mapMsgData.find(msg);
-
-        if (msgMapIt == peerData.mapMsgData.end()) {
-            // message doesn't exist, push it and add it to the map.
-            PushMessage(pnode, msg, std::forward<Args>(args)...);
-            peerData.mapMsgData.emplace(msg, std::make_pair(GetTime(), false));
-        } else {
-            // message sent, next step: need to check if it was already answered or not.
-            // And, if needed, request it again every certain amount of time.
-
-            // Check if the node answered the message or not
-            if (!msgMapIt->second.second) {
-                int64_t lastRequestTime = msgMapIt->second.first;
-                if (lastRequestTime + 600 < GetTime()) {
-                    // ten minutes passed. Let's ask it again.
-                    RequestDataTo(pnode, msg, true, std::forward<Args>(args)...);
-                }
-            }
-
+    auto& requests = peersSyncState[pnode->GetId()].mapMsgData;
+    const auto it = requests.find(msg);
+    if (it != requests.end()) {
+        const auto& request = it->second;
+        if (request.second || (!forceRequest && GetTime() < request.first + REGTEST_SYNC_RETRY_SECONDS)) {
+            return;
         }
     }
+
+    PushMessage(pnode, msg, std::forward<Args>(args)...);
+    requests[msg] = std::make_pair(GetTime(), false);
 }
 
 void CMasternodeSync::SyncRegtest(CNode* pnode)

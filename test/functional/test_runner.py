@@ -194,6 +194,8 @@ TIERTWO_SCRIPTS = [
     'tiertwo_masternode_ping.py',               # ~ 293 sec
     'tiertwo_governance_invalid_budget.py',     # ~ 266 sec
     'tiertwo_reorg_mempool.py',                 # ~ 97 sec
+    'tiertwo_mnsync_again.py',
+    'tiertwo_mnsync_again_review.py',
     'tiertwo_rpc_cli.py',                       # ~ 30 sec
 ]
 
