@@ -5,7 +5,7 @@
 from io import BytesIO
 from struct import unpack
 
-from .messages import deser_compact_size, ser_compact_size
+from .messages import deser_compact_size, hash256, ser_compact_size
 from .siphash import siphash_round
 
 M = 784931
@@ -41,6 +41,14 @@ def basic_filter(block_hash, outputs, spent):
         last = value
     bits += "0" * (-len(bits) % 8)
     return (ser_compact_size(count) + bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))).hex()
+
+
+def filter_header(filters):
+    """Compute the BIP 157 header from zero, reversing only for display."""
+    header = bytes(32)
+    for entry in filters:
+        header = hash256(hash256(bytes.fromhex(entry["filter"])) + header)
+    return header[::-1].hex()
 
 
 def matches(block_hash, encoded, script):

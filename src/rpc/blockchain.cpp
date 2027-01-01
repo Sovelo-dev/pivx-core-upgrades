@@ -412,6 +412,53 @@ UniValue getblockfilters(const JSONRPCRequest& request)
     return result;
 }
 
+UniValue getblockfilterheader(const JSONRPCRequest& request)
+{
+    const auto& params = request.params;
+    if (request.fHelp || params.size() < 2 || params.size() > 3)
+        throw std::runtime_error(
+            "getblockfilterheader start_height count ( previous_header )\n"
+            "\nReturn the BIP 157 header for a range of basic filters. No wallet or index is required.\n"
+            "\nArguments\n"
+            "1. start_height     (integer, required) First block, from 0 through the tip.\n"
+            "2. count            (integer, required) From 1 to 1000 blocks.\n"
+            "3. previous_header  (string, optional) 64 hex digits, default all zeros.\n"
+            "\nResult\n"
+            "An object with height and hash of the last block read and its header (hex).\n"
+            "Reading stops at the tip or after the block that brings the total size of\n"
+            "blocks and undo data to 10000000 bytes or more.\n"
+            "\nUse getblockfilters on one server, compute the header yourself and ask\n"
+            "another server for it. Compare ranges ending at the same height and hash.\n"
+            "Continue at the next height with your header as previous_header. Starting\n"
+            "at height 0 gives the BIP 157 sequence. Both sides may also start with\n"
+            "zeros at the same later height.\n"
+            "If headers differ, use binary search to find the smallest count for which\n"
+            "they differ. Load the last block of that range and the transactions that\n"
+            "created its spent outputs. Check which filter lacks a script.\n"
+            "Equal headers only show that the servers agree on the filters. Choose\n"
+            "servers run by different people.\n"
+            "\nExamples\n" +
+            HelpExampleCli("getblockfilterheader", "0 100") +
+            HelpExampleRpc("getblockfilterheader", "0, 100"));
+
+    uint256 header;
+    if (params.size() == 3) {
+        if (!params[2].isStr())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "previous_header must be a string");
+        header = ParseHashV(params[2], "previous_header");
+    }
+    const auto filters = ReadBlockFilters(params);
+    for (const auto& item : filters)
+        header = BlockFilterHeader(item.second, header);
+
+    const auto* last = filters.back().first;
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("height", last->nHeight);
+    result.pushKV("hash", last->GetBlockHash().GetHex());
+    result.pushKV("header", header.GetHex());
+    return result;
+}
+
 UniValue getcompactmempool(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() > 1)
@@ -2085,6 +2132,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getsaplingtreestate",    &getsaplingtreestate,    true,  {"hash_or_height"} },
     { "blockchain",         "getcompactblocks",       &getcompactblocks,       true,  {"start_height","count"} },
     { "blockchain",         "getblockfilters",        &getblockfilters,        true,  {"start_height","count"} },
+    { "blockchain",         "getblockfilterheader",   &getblockfilterheader,   true,  {"start_height","count","previous_header"} },
     { "blockchain",         "getcompactmempool",      &getcompactmempool,      true,  {"known"} },
     { "blockchain",         "getblock",               &getblock,               true,  {"blockhash","verbose|verbosity"} },
     { "blockchain",         "getblockchaininfo",      &getblockchaininfo,      true,  {} },

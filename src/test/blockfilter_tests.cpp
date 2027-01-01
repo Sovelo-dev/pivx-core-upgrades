@@ -89,6 +89,23 @@ BOOST_AUTO_TEST_CASE(bip158_examples)
     }).GetEncoded()), "0385acb4f0fe889ef0");
 }
 
+BOOST_AUTO_TEST_CASE(filter_headers)
+{
+    // Published Bitcoin testnet examples from BIP 158 (CC0-1.0).
+    const GCSFilter first(FILTER_PARAMS, ParseHex("019dfca8"));
+    BOOST_CHECK_EQUAL(BlockFilterHeader(first, uint256{}).GetHex(),
+                      "21584579b7eb08997773e5aeff3a7f932700042d0ed2a6129012b7d7ae81b750");
+    const GCSFilter next(FILTER_PARAMS, ParseHex("016cf7a0"));
+    const auto prev = uint256S("186afd11ef2b5e7e3504f2e8cbf8df28a1fd251fe53d60dff8b1467d1b386cf0");
+    BOOST_CHECK_EQUAL(BlockFilterHeader(next, prev).GetHex(),
+                      "8d63aadf5ab7257cb6d2316a57b16f517bff1c6388f124ec4c04af1212729d2a");
+
+    // PIVX mainnet genesis.
+    const GCSFilter genesis(FILTER_PARAMS, ParseHex("01139780"));
+    BOOST_CHECK_EQUAL(BlockFilterHeader(genesis, uint256{}).GetHex(),
+                      "12b717bd7d67093b493c1abb3b0d098e3df5dd3c244694be2f85c6d9b42e1556");
+}
+
 BOOST_AUTO_TEST_CASE(public_scripts)
 {
     const auto stake = Bytes(GetScriptForStakeDelegation(ID_A, ID_B));

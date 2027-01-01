@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from time import perf_counter
 
-from test_framework.blockfilter import basic_filter, check_vector, matches
+from test_framework.blockfilter import basic_filter, check_vector, filter_header, matches
 from test_framework.messages import CTransaction, CTxOut, FromHex
 from test_framework.script import CScript, OP_RETURN
 from test_framework.test_framework import PivxTestFramework
@@ -88,6 +88,35 @@ class BlockFiltersTest(PivxTestFramework):
             for start in range(0, len(records), 7):
                 assert_equal(node.getblockfilters(start, 7), page(records, start, 7))
 
+    def check_headers(self, records, coin):
+        node, peer = self.nodes
+        filters = node.getblockfilters(0, 1000)["filters"]
+        assert_equal(peer.getblockfilterheader(0, 1)["header"],
+                     "ecb30e479dcb0d1352e82489a38dc678cd8f95b279be5c879c4da0818621f180")
+        size = len(filters)
+        split = size // 2
+        whole = peer.getblockfilterheader(0, 1000)
+        assert_equal(whole, {"height": size - 1, "hash": filters[-1]["hash"],
+                             "header": filter_header(filters)})
+        assert_equal(peer.getblockfilterheader(split, size - split)["header"],
+                     filter_header(filters[split:]))
+        first = peer.getblockfilterheader(0, split)
+        assert_equal(first["header"], filter_header(filters[:split]))
+        assert_equal(peer.getblockfilterheader(split, size - split, first["header"]), whole)
+
+        # Omit one spent script locally, then find the first differing prefix.
+        entry, _, outputs, spent = records[242]
+        filters[242]["filter"] = basic_filter(entry["hash"], outputs, spent - {coin})
+        assert filter_header(filters) != whole["header"]
+        low, high = 0, size
+        while high - low > 1:
+            count = (low + high) // 2
+            if filter_header(filters[:count]) == peer.getblockfilterheader(0, count)["header"]:
+                low = count
+            else:
+                high = count
+        assert_equal(high - 1, 242)
+
     def run_test(self):
         check_vector()
         node, peer = self.nodes
@@ -96,18 +125,30 @@ class BlockFiltersTest(PivxTestFramework):
         assert_equal(tip, 262)
         for bad in (-1, 1.5, "1", "1x", True, None, [], {}, 2147483648):
             assert_raises_rpc_error(-8, "Expected", node.getblockfilters, bad)
+            assert_raises_rpc_error(-8, "Expected", node.getblockfilterheader, bad, 1)
             assert_raises_rpc_error(-8, "Expected", node.getblockfilters, 0, bad)
+            assert_raises_rpc_error(-8, "Expected", node.getblockfilterheader, 0, bad)
         for count in (0, 1001):
             assert_raises_rpc_error(-8, "Expected", node.getblockfilters, 0, count)
+            assert_raises_rpc_error(-8, "Expected", node.getblockfilterheader, 0, count)
         assert_raises_rpc_error(-8, "out of range", node.getblockfilters, tip + 1)
         assert_raises_rpc_error(-1, "getblockfilters", node.getblockfilters)
         assert_raises_rpc_error(-1, "getblockfilters", node.getblockfilters, 1, 2, 3)
+        header = node.getblockfilterheader
+        assert_raises_rpc_error(-1, "getblockfilterheader", header, 0)
+        assert_raises_rpc_error(-1, "getblockfilterheader", header, 0, 1, "0" * 64, 0)
+        for bad in (None, True, 1, [], {}):
+            assert_raises_rpc_error(-8, "previous_header must be a string", header, 0, 1, bad)
+        for bad in ("", "0" * 63, "0" * 65, "g" * 64):
+            assert_raises_rpc_error(-8, "previous_header", header, 0, 1, bad)
+        assert_raises_rpc_error(-8, "out of range", header, tip + 1, 1)
 
         records = [expected(node, h) for h in range(tip + 1)]
         assert_equal(records[0][0]["filter"], "018f1a30")
         assert coin in records[242][3] and coin not in records[242][2]
         assert any(s.startswith(b"\x6a") for s in records[242][2])
         self.check_pages(records)
+        self.check_headers(records, coin)
         start = perf_counter()
         result = peer.getblockfilters(1, 250)
         self.log.info("One request for 250 blocks took %.3f ms", 1000 * (perf_counter() - start))
@@ -124,6 +165,8 @@ class BlockFiltersTest(PivxTestFramework):
             for height, count in [(0, 2), (1, 1), (240, 7), (tip, 1000)]:
                 assert_raises_rpc_error(-32603, "Can't read undo data from disk",
                                         peer.getblockfilters, height, count)
+                assert_raises_rpc_error(-32603, "Can't read undo data from disk",
+                                        peer.getblockfilterheader, height, count)
         finally:
             saved.rename(undo)
         assert_equal(peer.getblockfilters(0, 1000), original)
@@ -132,6 +175,7 @@ class BlockFiltersTest(PivxTestFramework):
         # selects the original tip again.
         fork = tip - 2
         old = records[fork][0]["hash"]
+        old_header = node.getblockfilterheader(0, tip)["header"]
         node.invalidateblock(old)
         assert_equal(node.getblockfilters(0, 1000), page(records, 0, fork))
         for _ in range(2):
@@ -139,7 +183,11 @@ class BlockFiltersTest(PivxTestFramework):
         replacement = [expected(node, h) for h in range(fork, tip)]
         assert replacement[0][0]["hash"] != old
         assert_equal(node.getblockfilters(0, 1000), page(records[:fork] + replacement, 0, 1000))
+        new_header = node.getblockfilterheader(0, tip)["header"]
+        assert new_header != old_header
+        assert_equal(new_header, filter_header(node.getblockfilters(0, tip)["filters"]))
         node.reconsiderblock(old)
+        assert_equal(node.getblockfilterheader(0, tip)["header"], old_header)
         assert_equal(node.getblockfilters(0, 1000), original)
 
 

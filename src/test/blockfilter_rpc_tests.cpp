@@ -22,10 +22,10 @@
 #include <boost/test/unit_test.hpp>
 
 namespace {
-UniValue Ask(int height, int count = 1000)
+UniValue Ask(int height, int count = 1000, const char* method = "getblockfilters")
 {
     JSONRPCRequest request;
-    request.strMethod = "getblockfilters";
+    request.strMethod = method;
     request.fHelp = false;
     request.params = UniValue(UniValue::VARR);
     request.params.push_back(height);
@@ -117,7 +117,12 @@ BOOST_AUTO_TEST_CASE(limit_includes_undo_and_keeps_the_last_block)
         tip = Add(tip, total - 8000000);
         tip = Add(tip);
         WITH_LOCK(cs_main, chainActive.SetTip(tip));
-        BOOST_CHECK_EQUAL(Ask(1)["filters"].size(), total < 10000000 ? 6U : 5U);
+        const auto filters = Ask(1)["filters"];
+        BOOST_REQUIRE_EQUAL(filters.size(), total < 10000000 ? 6U : 5U);
+        const auto header = Ask(1, 1000, "getblockfilterheader");
+        const auto& last = filters[filters.size() - 1];
+        BOOST_CHECK_EQUAL(header["height"].get_int(), last["height"].get_int());
+        BOOST_CHECK_EQUAL(header["hash"].get_str(), last["hash"].get_str());
         BOOST_CHECK_EQUAL(Ask(6)["filters"].size(), 1U);
     }
     auto* large = Add(genesis, 0, 1001);

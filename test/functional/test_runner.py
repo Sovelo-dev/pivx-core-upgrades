@@ -151,6 +151,7 @@ BASE_SCRIPTS= [
     'rpc_treestate.py',
     'rpc_compactblocks.py',
     'rpc_blockfilters.py',
+    'rpc_blockfilterheader_review.py',
     'rpc_compactmempool.py',
     'wallet_disable.py',                        # ~ 50 sec
     'p2p_addrv2_relay.py',                      # ~ 49 sec

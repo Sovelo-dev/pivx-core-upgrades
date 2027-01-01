@@ -6,6 +6,7 @@
 
 #include "coins.h"
 #include "crypto/siphash.h"
+#include "hash.h"
 #include "primitives/block.h"
 #include "streams.h"
 #include "undo.h"
@@ -127,4 +128,12 @@ GCSFilter BasicBlockFilter(const CBlock& block, const CBlockUndo& block_undo)
         }
     }
     return GCSFilter(BasicFilterParams(block.GetHash()), elements);
+}
+
+// BIP 157 Filter Headers, adapted from Bitcoin Core 0.21.0 (MIT).
+uint256 BlockFilterHeader(const GCSFilter& filter, const uint256& prev_header)
+{
+    const auto& bytes = filter.GetEncoded();
+    const uint256 hash = Hash(bytes.begin(), bytes.end());
+    return Hash(hash.begin(), hash.end(), prev_header.begin(), prev_header.end());
 }
