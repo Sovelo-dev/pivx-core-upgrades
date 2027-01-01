@@ -91,6 +91,9 @@ static bool CheckInputsHash(const CTransaction& tx, const Payload& pl, CValidati
 
 static bool CheckCollateralOut(const CTxOut& out, const ProRegPL& pl, CValidationState& state, CTxDestination& collateralDestRet)
 {
+    if (out.scriptPubKey.IsPayToPoolStake()) {
+        return state.DoS(10, false, REJECT_INVALID, "bad-collateral-is-stake");
+    }
     if (!ExtractDestination(out.scriptPubKey, collateralDestRet)) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-collateral-dest");
     }

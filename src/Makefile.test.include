@@ -143,6 +143,8 @@ BITCOIN_TESTS =\
   test/pmt_tests.cpp \
   test/policyestimator_tests.cpp \
   test/poolstake_tests.cpp \
+  test/poolstake_payee_tests.cpp \
+  test/poolstake_payee_review_tests.cpp \
   test/prevector_tests.cpp \
   test/raii_event_tests.cpp \
   test/random_tests.cpp \
