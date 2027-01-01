@@ -70,7 +70,7 @@ struct FakeChainSetup : RegTestingSetup {
 
     ~FakeChainSetup() { WITH_LOCK(cs_main, chainActive.SetTip(genesis)); }
 
-    CBlockIndex* Add(CBlockIndex* prev, size_t spends, size_t outputs)
+    CBlockIndex* Add(CBlockIndex* prev, size_t spends, size_t outputs, size_t payments = 1)
     {
         CBlock block;
         block.hashPrevBlock = prev->GetBlockHash();
@@ -80,7 +80,7 @@ struct FakeChainSetup : RegTestingSetup {
         CMutableTransaction plain;
         plain.vout.resize(1);
         block.vtx.push_back(MakeTransactionRef(plain));
-        if (spends + outputs) {
+        for (size_t i = 0; i < payments && (spends || outputs); ++i) {
             CMutableTransaction mtx;
             mtx.nVersion = CTransaction::SAPLING;
             mtx.sapData->vShieldedSpend.resize(spends);
@@ -144,7 +144,7 @@ BOOST_AUTO_TEST_CASE(limit_keeps_whole_blocks)
 {
     CBlockIndex* tip = genesis;
     for (const auto& size : std::vector<std::pair<size_t, size_t>>{
-             {0, 0}, {10000, 0}, {9000, 999}, {0, 0}, {1, 0}, {2, 1}, {20001, 3}, {4, 0}})
+             {0, 0}, {10000, 0}, {9000, 996}, {0, 0}, {1, 0}, {2, 1}, {20001, 3}, {4, 0}})
         tip = Add(tip, size.first, size.second);
     WITH_LOCK(cs_main, chainActive.SetTip(tip));
     const auto all = Branch(tip);
@@ -152,7 +152,7 @@ BOOST_AUTO_TEST_CASE(limit_keeps_whole_blocks)
     const Answer first = Ask(1, 1000);
     BOOST_CHECK_EQUAL(first.code, 0);
     BOOST_CHECK_EQUAL(first.lastHeight, 5);
-    BOOST_CHECK_EQUAL(first.nullifiers.size() + first.outputs, 20000U);
+    BOOST_CHECK_EQUAL(first.nullifiers.size() + first.outputs, 19997U);
     BOOST_CHECK_EQUAL(Ask(1, 4).lastHeight, 4);
     BOOST_CHECK_EQUAL(Ask(2, 1000).lastHeight, 5);
     BOOST_CHECK_EQUAL(Ask(3, 1000).lastHeight, 7);
@@ -175,7 +175,29 @@ BOOST_AUTO_TEST_CASE(limit_keeps_whole_blocks)
     BOOST_CHECK(seen == all);
     BOOST_CHECK_EQUAL(nullifiers.size(), 39008U);
     BOOST_CHECK_EQUAL(std::set<std::string>(nullifiers.begin(), nullifiers.end()).size(), 39008U);
-    BOOST_CHECK_EQUAL(outputs, 1003U);
+    BOOST_CHECK_EQUAL(outputs, 1000U);
+}
+
+// Each listed payment and its single spend count separately toward the limit.
+BOOST_AUTO_TEST_CASE(limit_counts_each_payment)
+{
+    CBlockIndex* tip = genesis;
+    for (int i = 0; i < 4; ++i) tip = Add(tip, 1, 0, 5000);
+    WITH_LOCK(cs_main, chainActive.SetTip(tip));
+
+    const Answer first = Ask(1, 1000);
+    BOOST_REQUIRE_EQUAL(first.code, 0);
+    BOOST_CHECK_EQUAL(first.lastHeight, 2);
+    BOOST_CHECK_EQUAL(first.nullifiers.size(), 10000U);
+
+    const Answer second = Ask(3, 1000);
+    BOOST_REQUIRE_EQUAL(second.code, 0);
+    BOOST_CHECK_EQUAL(second.lastHeight, 4);
+    BOOST_CHECK_EQUAL(second.nullifiers.size(), 10000U);
+
+    auto seen = first.hashes;
+    seen.insert(seen.end(), second.hashes.begin(), second.hashes.end());
+    BOOST_CHECK(seen == Branch(tip));
 }
 
 // A block that is missing, cut off or another one is an error and never a gap.

@@ -16,7 +16,7 @@ std::string EncodeHexSaplingTree(const SaplingMerkleTree& tree);
 // Format Sapling tx information in json.
 void TxSaplingToJSON(const CTransaction& tx, UniValue& entry);
 
-// Append a shielded transaction and return the number of spends and outputs written.
+// Return zero for an unlisted transaction. Otherwise append it and count one payment plus its spends and outputs.
 size_t AppendCompactSaplingTx(const CTransaction& tx, unsigned int index, UniValue& vtx);
 
 #endif // PIVX_SAPLING_SAPLING_CORE_WRITE_H

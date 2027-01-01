@@ -87,5 +87,5 @@ size_t AppendCompactSaplingTx(const CTransaction& tx, unsigned int index, UniVal
     entry.pushKV("spends", spends);
     entry.pushKV("outputs", outputs);
     vtx.push_back(entry);
-    return spends.size() + outputs.size();
+    return 1 + spends.size() + outputs.size();
 }

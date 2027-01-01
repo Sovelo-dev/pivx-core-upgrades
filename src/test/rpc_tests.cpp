@@ -71,7 +71,7 @@ BOOST_AUTO_TEST_CASE(compact_sapling_transaction)
     outputs[0].encCiphertext[52] = 0xcd;
     outputs[1].encCiphertext.fill(0xff);
     const CTransaction tx(mtx);
-    BOOST_CHECK_EQUAL(AppendCompactSaplingTx(tx, 3, vtx), 3U);
+    BOOST_CHECK_EQUAL(AppendCompactSaplingTx(tx, 3, vtx), 4U);
     BOOST_REQUIRE_EQUAL(vtx.size(), 1U);
     BOOST_CHECK_EQUAL(vtx[0]["index"].get_int(), 3);
     BOOST_CHECK_EQUAL(vtx[0]["txid"].get_str(), tx.GetHash().GetHex());

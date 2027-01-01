@@ -270,7 +270,7 @@ UniValue getcompactblocks(const JSONRPCRequest& request)
             "  outputs  Array of objects with cmu, ephemeralKey and ciphertext in hex.\n"
             "           ciphertext contains the first 52 bytes of encCiphertext.\n"
             "The list stops at the tip or after the complete block that brings the total\n"
-            "to 20000 spends and outputs or more. Continue from the next height.\n"
+            "to 20000 payments, spends and outputs or more. Continue from the next height.\n"
             "A read failure or a chain change affecting the result returns an error.\n"
             "\nExamples\n" +
             HelpExampleCli("getcompactblocks", "100 10") +
