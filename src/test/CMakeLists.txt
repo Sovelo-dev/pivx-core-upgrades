@@ -108,6 +108,8 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/pedersen_hash_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/noteencryption_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_note_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_pool_balance_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_pool_balance_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_proof_cache_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/sapling_keystore_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/librust/zip32_tests.cpp
