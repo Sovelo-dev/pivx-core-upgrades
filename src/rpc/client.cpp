@@ -77,6 +77,8 @@ static const CRPCConvertParam vRPCConvertParams[] = {
     { "getreceivedbylabel", 1, "minconf" },
     { "getsaplingnotescount", 0, "minconf" },
     { "getsupplyinfo", 0, "force_update" },
+    { "getsupplychange", 0, "blocks" },
+    { "getsupplychange", 1, "end_height" },
     { "gettransaction", 1, "include_watchonly" },
     { "gettxout", 1, "n" },
     { "gettxout", 2, "include_mempool" },

@@ -295,6 +295,7 @@ set(SERVER_SOURCES
         ./src/script/sigcache.cpp
         ./src/script/ismine.cpp
         ./src/shutdown.cpp
+        ./src/supplychange.cpp
         ./src/sporkdb.cpp
         ./src/timedata.cpp
         ./src/torcontrol.cpp

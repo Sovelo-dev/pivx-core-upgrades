@@ -21,6 +21,9 @@
 #include "rpc/server.h"
 #include "sapling/sapling_core_write.h"
 #include "script/descriptor.h"
+#include "shutdown.h"
+#include "supplychange.h"
+#include "undo.h"
 #include "sync.h"
 #include "txdb.h"
 #include "util/system.h"
@@ -953,6 +956,97 @@ UniValue getsupplyinfo(const JSONRPCRequest& request)
     ret.pushKV("totalsupply", ValueFromAmount(totalSupply));
 
     return ret;
+}
+
+static constexpr int MAX_SUPPLY_CHANGE_BLOCKS = 43200;
+
+UniValue getsupplychange(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 2)
+        throw std::runtime_error(
+            "getsupplychange ( blocks end_height )\n"
+            "\nCount coins made and burned over consecutive blocks since Sapling.\n"
+            "Recipients are inferred from amounts. The totals do not depend on that inference.\n"
+            "Coins sent to an address without a key still count as coins.\n"
+            "\nArguments:\n"
+            "1. blocks      (numeric, optional) 1 to 43200. Default or null: up to 1440 blocks (about a day).\n"
+            "2. end_height  (numeric, optional) Last block to include. Defaults to the tip.\n"
+            "\nResult (amounts in PIV):\n"
+            "  start_height, end_height, end_hash, start_time, end_time, blocks: inclusive range and block times in seconds since epoch\n"
+            "  stakers, masternodes, treasury: estimated rewards (stakers includes miners)\n"
+            "  created: new coins before burns\n"
+            "  fees: fees burned in staked blocks\n"
+            "  dataoutputs: value in unspendable outputs\n"
+            "  burned: fees plus dataoutputs\n"
+            "  pool_in, pool_out: sums of net shielded inflows and outflows per transaction\n"
+            "  totalchange: created minus burned\n"
+            "  shieldchange: pool_in minus pool_out\n"
+            "  transparentchange: totalchange minus shieldchange\n"
+            "\nExamples:\n" +
+            HelpExampleCli("getsupplychange", "") + HelpExampleRpc("getsupplychange", "1440, 5000000"));
+
+    std::vector<const CBlockIndex*> range;
+    {
+        LOCK(cs_main);
+        const auto& consensus = Params().GetConsensus();
+        const int minimum = std::max(1, consensus.vUpgrades[Consensus::UPGRADE_V5_0].nActivationHeight);
+        int32_t end = chainActive.Height();
+        if (request.params.size() == 2 &&
+            (!request.params[1].isNum() || !ParseInt32(request.params[1].getValStr(), &end) ||
+             end < 0 || end > chainActive.Height()))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an integer end_height between zero and the tip");
+
+        int32_t count = 1440;
+        if (request.params.size() == 0 || request.params[0].isNull()) {
+            count = std::min<int32_t>(count, std::max(0, end - minimum) + 1);
+        } else if (!request.params[0].isNum() || !ParseInt32(request.params[0].getValStr(), &count) ||
+                   count < 1 || count > MAX_SUPPLY_CHANGE_BLOCKS) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an integer blocks from 1 to 43200");
+        }
+        const int first = end - count + 1;
+        if (first < 1 || !consensus.NetworkUpgradeActive(first, Consensus::UPGRADE_V5_0))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("First available height is %d", minimum));
+        for (int i = 0; i < count; ++i) range.push_back(chainActive[first + i]);
+    }
+
+    SupplyChange sums;
+    for (const auto* index : range) {
+        CBlock block;
+        CBlockUndo undo;
+        if (!ReadBlockFromDisk(block, index) || !UndoReadFromDisk(undo, index))
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block or undo data from disk");
+        if (!AddSupplyChange(block, undo, index->nHeight, sums))
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Inconsistent block or undo data, or pool limit exceeded");
+        if (ShutdownRequested())
+            throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Shutting down");
+    }
+
+    const auto* last = range.back();
+    {
+        LOCK(cs_main);
+        if (!chainActive.Contains(last))
+            throw JSONRPCError(RPC_MISC_ERROR, "The chain changed, try again");
+    }
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("start_height", range.front()->nHeight);
+    result.pushKV("end_height", last->nHeight);
+    result.pushKV("end_hash", last->GetBlockHash().GetHex());
+    result.pushKV("start_time", range.front()->GetBlockTime());
+    result.pushKV("end_time", last->GetBlockTime());
+    result.pushKV("blocks", static_cast<int>(range.size()));
+    result.pushKV("stakers", ValueFromAmount(sums.stakers));
+    result.pushKV("masternodes", ValueFromAmount(sums.masternodes));
+    result.pushKV("treasury", ValueFromAmount(sums.treasury));
+    result.pushKV("created", ValueFromAmount(sums.created));
+    result.pushKV("fees", ValueFromAmount(sums.fees));
+    result.pushKV("dataoutputs", ValueFromAmount(sums.dataoutputs));
+    result.pushKV("burned", ValueFromAmount(sums.Burned()));
+    result.pushKV("pool_in", ValueFromAmount(sums.pool_in));
+    result.pushKV("pool_out", ValueFromAmount(sums.pool_out));
+    result.pushKV("totalchange", ValueFromAmount(sums.TotalChange()));
+    result.pushKV("shieldchange", ValueFromAmount(sums.ShieldChange()));
+    result.pushKV("transparentchange", ValueFromAmount(sums.TransparentChange()));
+    return result;
 }
 
 struct CCoinsStats
@@ -1925,6 +2019,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getmempoolinfo",         &getmempoolinfo,         true,  {} },
     { "blockchain",         "getrawmempool",          &getrawmempool,          true,  {"verbose"} },
     { "blockchain",         "getsupplyinfo",          &getsupplyinfo,          true,  {"force_update"} },
+    { "blockchain",         "getsupplychange",        &getsupplychange,        true,  {"blocks","end_height"} },
     { "blockchain",         "gettxout",               &gettxout,               true,  {"txid","n","include_mempool"} },
     { "blockchain",         "gettxoutsetinfo",        &gettxoutsetinfo,        true,  {} },
     { "blockchain",         "scantxoutset",           &scantxoutset,           true,  {"action", "scanobjects"} },

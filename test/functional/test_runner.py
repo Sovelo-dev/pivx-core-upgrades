@@ -192,6 +192,7 @@ TIERTWO_SCRIPTS = [
     'tiertwo_quorum_block_relay_review.py',
     'tiertwo_deterministicmns.py',              # ~ 366 sec
     'tiertwo_governance_reorg.py',              # ~ 361 sec
+    'tiertwo_supplychange.py',
     'tiertwo_masternode_activation.py',         # ~ 352 sec
     'tiertwo_masternode_ping.py',               # ~ 293 sec
     'tiertwo_governance_invalid_budget.py',     # ~ 266 sec
@@ -217,6 +218,7 @@ SAPLING_SCRIPTS = [
     'sapling_compactblocks_review.py',
     'sapling_compactmempool_review.py',
     'sapling_supply.py',                        # ~ 58 sec
+    'rpc_supplychange.py',
     'sapling_malleable_sigs.py',                # ~ 44 sec
 ]
 
@@ -269,6 +271,7 @@ LEGACY_SKIP_TESTS = [
     'wallet_hd.py',         # no HD tests for pre-HD wallets
     'wallet_upgrade.py',    # can't upgrade to pre-HD wallet
     'sapling_supply.py',
+    'rpc_supplychange.py',
     'sapling_supply_review.py',
     'sapling_treestate_review.py',
     'sapling_compactblocks_review.py',

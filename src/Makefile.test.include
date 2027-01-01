@@ -153,6 +153,7 @@ BITCOIN_TESTS =\
   test/random_tests.cpp \
   test/reverselock_tests.cpp \
   test/rpc_tests.cpp \
+  test/supplychange_tests.cpp \
   test/sanity_tests.cpp \
   test/saplingtreestate_review_tests.cpp \
   test/scheduler_tests.cpp \

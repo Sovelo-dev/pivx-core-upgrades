@@ -286,6 +286,7 @@ BITCOIN_CORE_H = \
   script/script_error.h \
   serialize.h \
   shutdown.h \
+  supplychange.h \
   span.h \
   spork.h \
   sporkdb.h \
@@ -424,6 +425,7 @@ libbitcoin_server_a_SOURCES = \
   script/sigcache.cpp \
   script/ismine.cpp \
   shutdown.cpp \
+  supplychange.cpp \
   sporkdb.cpp \
   timedata.cpp \
   torcontrol.cpp \

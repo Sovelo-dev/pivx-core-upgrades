@@ -1244,6 +1244,18 @@ bool UndoReadFromDisk(CBlockUndo& blockundo, const FlatFilePos& pos, const uint2
 
 } // anon namespace
 
+bool UndoReadFromDisk(CBlockUndo& undo, const CBlockIndex* pindex)
+{
+    FlatFilePos pos;
+    {
+        LOCK(cs_main);
+        pos = pindex->GetUndoPos();
+    }
+    if (pos.IsNull() || !pindex->pprev)
+        return error("%s: Missing undo position or previous block", __func__);
+    return UndoReadFromDisk(undo, pos, pindex->pprev->GetBlockHash());
+}
+
 enum DisconnectResult
 {
     DISCONNECT_OK,      // All good.

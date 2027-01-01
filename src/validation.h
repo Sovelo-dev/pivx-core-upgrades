@@ -312,6 +312,7 @@ public:
 bool WriteBlockToDisk(const CBlock& block, FlatFilePos& pos);
 bool ReadBlockFromDisk(CBlock& block, const FlatFilePos& pos);
 bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex);
+bool UndoReadFromDisk(class CBlockUndo& undo, const CBlockIndex* pindex);
 
 
 /** Functions for validating blocks and updating the block tree */
