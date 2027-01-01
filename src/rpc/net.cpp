@@ -90,6 +90,8 @@ UniValue getpeerinfo(const JSONRPCRequest& request)
             "    \"pingwait\": n,             (numeric) ping wait\n"
             "    \"version\": v,              (numeric) The peer version, such as 7001\n"
             "    \"subver\": \"/Pivx Core:x.x.x.x/\",  (string) The string version\n"
+            "    \"block_relay_only\": true|false, (boolean) Local block relay only connection\n"
+            "    \"relaytxes\": true|false, (boolean) Whether we relay transactions to this peer\n"
             "    \"inbound\": true|false,     (boolean) Inbound (true) or Outbound (false)\n"
             "    \"addnode\": true|false,     (boolean) Whether connection was due to addnode and is using an addnode slot\n"
             "    \"masternode\": true|false,  (boolean) Whether the connection is only for masternode quorums related messages\n"
@@ -156,6 +158,8 @@ UniValue getpeerinfo(const JSONRPCRequest& request)
         // their ver message.
         obj.pushKV("subver", stats.cleanSubVer);
         obj.pushKV("inbound", stats.fInbound);
+        obj.pushKV("block_relay_only", stats.m_block_relay_only);
+        obj.pushKV("relaytxes", stats.fRelayTxes);
         obj.pushKV("addnode", stats.fAddnode);
         obj.pushKV("masternode", stats.m_masternode_connection);
         obj.pushKV("startingheight", stats.nStartingHeight);

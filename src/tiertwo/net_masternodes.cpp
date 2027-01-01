@@ -381,7 +381,7 @@ static void ProcessMasternodeConnections(CConnman& connman, TierTwoConnMan& tier
     // Don't disconnect masternode connections when we have less than the desired amount of outbound nodes
     int nonMasternodeCount = 0;
     connman.ForEachNode([&](CNode* pnode) {
-        if (!pnode->fInbound && !pnode->fFeeler && !pnode->fAddnode && !pnode->m_masternode_connection && !pnode->m_masternode_probe_connection) {
+        if (!pnode->fInbound && !pnode->m_block_relay_only && !pnode->fFeeler && !pnode->fAddnode && !pnode->m_masternode_connection && !pnode->m_masternode_probe_connection) {
             nonMasternodeCount++;
         }
     });

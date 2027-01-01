@@ -80,6 +80,13 @@ static const unsigned int MAX_PROTOCOL_MESSAGE_LENGTH = 2 * 1024 * 1024;
 static const unsigned int MAX_SUBVERSION_LENGTH = 256;
 /** Maximum number of automatic outgoing nodes */
 static const int MAX_OUTBOUND_CONNECTIONS = 16;
+static const int MAX_BLOCK_RELAY_ONLY_CONNECTIONS = 2;
+
+inline bool IsBlockRelayType(int type)
+{
+    return type == MSG_BLOCK || type == MSG_CLSIG || type == MSG_SPORK;
+}
+
 /** Maximum number of addnode outgoing nodes */
 static const int MAX_ADDNODE_CONNECTIONS = 16;
 /** Eviction protection time for incoming connections  */
@@ -158,6 +165,7 @@ public:
         ServiceFlags nRelevantServices = NODE_NONE;
         int nMaxConnections = 0;
         int nMaxOutbound = 0;
+        int m_max_outbound_block_relay = 0;
         int nMaxAddnode = 0;
         int nMaxFeeler = 0;
         int nBestHeight = 0;
@@ -179,6 +187,7 @@ public:
         nRelevantServices = connOptions.nRelevantServices;
         nMaxConnections = connOptions.nMaxConnections;
         nMaxOutbound = std::min(connOptions.nMaxOutbound, connOptions.nMaxConnections);
+        m_max_outbound_block_relay = connOptions.m_max_outbound_block_relay;
         nMaxAddnode = connOptions.nMaxAddnode;
         nMaxFeeler = connOptions.nMaxFeeler;
         nBestHeight = connOptions.nBestHeight;
@@ -207,7 +216,8 @@ public:
                                bool fFeeler = false,
                                bool fAddnode = false,
                                bool masternode_connection = false,
-                               bool masternode_probe_connection = false);
+                               bool masternode_probe_connection = false,
+                               bool block_relay_only = false);
     bool CheckIncomingNonce(uint64_t nonce);
 
     struct CFullyConnectedOnly {
@@ -479,6 +489,7 @@ private:
     std::unique_ptr<CSemaphore> semAddnode;
     int nMaxConnections{0};
     int nMaxOutbound{0};
+    int m_max_outbound_block_relay{0};
     int nMaxAddnode;
     int nMaxFeeler{0};
     std::atomic<int> nBestHeight;
@@ -595,6 +606,8 @@ public:
     int nVersion;
     std::string cleanSubVer;
     bool fInbound;
+    bool m_block_relay_only;
+    bool fRelayTxes;
     bool fAddnode;
     int nStartingHeight;
     uint64_t nSendBytes;
@@ -704,6 +717,7 @@ public:
     std::string strSubVer, cleanSubVer;
     RecursiveMutex cs_SubVer; // used for both cleanSubVer and strSubVer
     bool fWhitelisted; // This peer can bypass DoS banning.
+    bool m_block_relay_only{false};
     bool fFeeler;      // If true this node is being used as a short lived feeler.
     bool fOneShot;
     bool fAddnode;
@@ -885,6 +899,7 @@ public:
 
     void PushAddress(const CAddress& _addr, FastRandomContext &insecure_rand)
     {
+        if (m_block_relay_only) return;
         // Whether the peer supports the address in `_addr`. For example,
         // nodes that do not implement BIP155 cannot receive Tor v3 addresses
         // because they require ADDRv2 (BIP155) encoding.
@@ -913,6 +928,7 @@ public:
 
     void PushInventory(const CInv& inv)
     {
+        if (m_block_relay_only && !IsBlockRelayType(inv.type)) return;
         LOCK(cs_inventory);
         if (inv.type == MSG_TX) {
             if (!filterInventoryKnown.contains(inv.hash)) {

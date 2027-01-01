@@ -6,6 +6,7 @@
 
 import logging
 import queue
+import select
 import socket
 import threading
 
@@ -40,6 +41,8 @@ class Socks5Configuration():
         self.af = socket.AF_INET # Bind address family
         self.unauth = False  # Support unauthenticated
         self.auth = False  # Support authentication
+        # Optional (address, port) callback returning a destination pair or None to refuse.
+        self.destinations_factory = None
 
 class Socks5Command():
     """Information about an incoming socks5 command."""
@@ -61,6 +64,7 @@ class Socks5Connection():
 
     def handle(self):
         """Handle socks5 request according to RFC192."""
+        upstream = None
         try:
             # Verify socks version
             ver = recvall(self.conn, 1)[0]
@@ -111,17 +115,39 @@ class Socks5Connection():
             port_hi,port_lo = recvall(self.conn, 2)
             port = (port_hi << 8) | port_lo
 
-            # Send dummy response
+            factory = self.serv.conf.destinations_factory
+            if factory is not None:
+                destination = factory(addr, port)
+                if destination is None:
+                    self.conn.sendall(bytes([5, 5, 0, 1]) + bytes(6))
+                    return
+                upstream = socket.create_connection(destination)
+
+            # Send success response
             self.conn.sendall(bytearray([0x05, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
 
             cmdin = Socks5Command(cmd, atyp, addr, port, username, password)
             self.serv.queue.put(cmdin)
             logger.info('Proxy: %s', cmdin)
-            # Fall through to disconnect
+            if upstream is not None:
+                try:
+                    while True:
+                        ready, _, _ = select.select([self.conn, upstream], [], [])
+                        for source in ready:
+                            data = source.recv(65536)
+                            if not data:
+                                return
+                            target = upstream if source is self.conn else self.conn
+                            target.sendall(data)
+                except ConnectionError:
+                    # Either end can close a connection during a test.
+                    return
         except Exception as e:
             logger.exception("socks5 request handling failed.")
             self.serv.queue.put(e)
         finally:
+            if upstream is not None:
+                upstream.close()
             self.conn.close()
 
 class Socks5Server():

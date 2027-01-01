@@ -936,7 +936,7 @@ void CBudgetManager::UpdatedBlockTip(const CBlockIndex *pindexNew, const CBlockI
 
         CBudgetManager* manager = this;
         g_connman->ForEachNode([manager](CNode* pnode){
-            if (pnode->nVersion >= ActiveProtocol())
+            if (!pnode->m_block_relay_only && pnode->nVersion >= ActiveProtocol())
                 manager->Sync(pnode, true);
         });
         MarkSynced();

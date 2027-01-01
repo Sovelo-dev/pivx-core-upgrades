@@ -280,7 +280,7 @@ void PushNodeVersion(CNode* pnode, CConnman* connman, int64_t nTime)
 
     // Create the version message
     auto version_msg = CNetMsgMaker(INIT_PROTO_VERSION).Make(NetMsgType::VERSION, PROTOCOL_VERSION, (uint64_t)nLocalNodeServices, nTime, addrYou, addrMe,
-                                          nonce, strSubVersion, nNodeStartingHeight, true);
+                                          nonce, strSubVersion, nNodeStartingHeight, !pnode->m_block_relay_only);
 
     // DMN-to-DMN, set auth connection type and create challenge.
     if (pnode->m_masternode_connection) {
@@ -899,6 +899,7 @@ static void RelayAddress(const CAddress& addr, bool fReachable, CConnman* connma
     std::array<std::pair<uint64_t, CNode*>,2> best{{{0, nullptr}, {0, nullptr}}};
 
     auto sortfunc = [&best, &hasher, nRelayNodes](CNode* pnode) {
+        if (pnode->m_block_relay_only) return;
         uint64_t hashKey = CSipHasher(hasher).Write(pnode->GetId()).Finalize();
         for (unsigned int i = 0; i < nRelayNodes; i++) {
             if (hashKey > best[i].first) {
@@ -1339,7 +1340,7 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
 
         {
             LOCK(pfrom->cs_filter);
-            pfrom->fRelayTxes = fRelay; // set to true after we get the first filter* message
+            pfrom->fRelayTxes = fRelay && !pfrom->m_block_relay_only;
         }
 
         // Change version
@@ -1352,7 +1353,7 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
             UpdatePreferredDownload(pfrom, State(pfrom->GetId()));
         }
 
-        if (!pfrom->fInbound) {
+        if (!pfrom->fInbound && !pfrom->m_block_relay_only) {
             // Advertise our address
             if (fListen && !IsInitialBlockDownload()) {
                 CAddress addr = GetLocalAddress(&pfrom->addr, pfrom->GetLocalServices());
@@ -1373,6 +1374,8 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
             // When requesting a getaddr, accept an additional MAX_ADDR_TO_SEND addresses in response
             // (bypassing the MAX_ADDR_PROCESSING_TOKEN_BUCKET limit).
             pfrom->m_addr_token_bucket += MAX_ADDR_TO_SEND;
+        }
+        if (!pfrom->fInbound) {
             connman->MarkAddressGood(pfrom->addr);
         }
 
@@ -1411,7 +1414,7 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
                               !pSporkDB->SporkExists(SPORK_19_COLDSTAKING_MAINTENANCE) ||
                               !pSporkDB->SporkExists(SPORK_20_SAPLING_MAINTENANCE);
 
-        if (fMissingSporks || !fRequestedSporksIDB){
+        if (!pfrom->m_block_relay_only && (fMissingSporks || !fRequestedSporksIDB)) {
             LogPrintf("asking peer for sporks\n");
             connman->PushMessage(pfrom, CNetMsgMaker(nSendVersion).Make(NetMsgType::GETSPORKS));
             fRequestedSporksIDB = true;
@@ -1434,13 +1437,13 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
     if (strCommand == NetMsgType::VERACK) {
         pfrom->SetRecvVersion(std::min(pfrom->nVersion.load(), PROTOCOL_VERSION));
 
-        if (!pfrom->fInbound) {
+        if (!pfrom->fInbound && !pfrom->m_block_relay_only) {
             // Mark this node as currently connected, so we update its timestamp later.
             LOCK(cs_main);
             State(pfrom->GetId())->fCurrentlyConnected = true;
         }
 
-        if (pfrom->nVersion >= MNAUTH_NODE_VER_VERSION && !pfrom->m_masternode_probe_connection) {
+        if (!pfrom->m_block_relay_only && pfrom->nVersion >= MNAUTH_NODE_VER_VERSION && !pfrom->m_masternode_probe_connection) {
             // Only relayed if this is a mn connection
             CMNAuth::PushMNAUTH(pfrom, *connman);
         }
@@ -1465,7 +1468,19 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
         return false;
     }
 
-    else if (strCommand == NetMsgType::QSENDRECSIGS) {
+    // Older peers may still announce tier two items. Ignore them without penalty.
+    if (pfrom->m_block_relay_only &&
+        strCommand != NetMsgType::PING && strCommand != NetMsgType::PONG &&
+        strCommand != NetMsgType::NOTFOUND && strCommand != NetMsgType::INV &&
+        strCommand != NetMsgType::GETDATA && strCommand != NetMsgType::GETBLOCKS &&
+        strCommand != NetMsgType::GETHEADERS && strCommand != NetMsgType::BLOCK &&
+        strCommand != NetMsgType::CLSIG && strCommand != NetMsgType::SPORK &&
+        strCommand != NetMsgType::GETSPORKS) {
+        if (strCommand == NetMsgType::TX) pfrom->fDisconnect = true;
+        return true;
+    }
+
+    if (strCommand == NetMsgType::QSENDRECSIGS) {
         bool b;
         vRecv >> b;
         if (pfrom->m_wants_recsigs == b) return true;
@@ -1597,6 +1612,14 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
             if (interruptMsgProc)
                 return true;
 
+            if (pfrom->m_block_relay_only && !IsBlockRelayType(inv.type)) {
+                if (inv.type == MSG_TX) {
+                    pfrom->fDisconnect = true;
+                    return true;
+                }
+                continue;
+            }
+
             // Reject deprecated messages
             if (inv.type == MSG_TXLOCK_REQUEST || inv.type == MSG_TXLOCK_VOTE) {
                 Misbehaving(pfrom->GetId(), 100, strprintf("message inv deprecated %d", (int)inv.type));
@@ -1665,6 +1688,13 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
             LOCK(cs_main);
             Misbehaving(pfrom->GetId(), 20, strprintf("message getdata size() = %u", vInv.size()));
             return false;
+        }
+
+        if (pfrom->m_block_relay_only) {
+            vInv.erase(std::remove_if(vInv.begin(), vInv.end(), [](const CInv& inv) {
+                return !IsBlockRelayType(inv.type);
+            }), vInv.end());
+            if (vInv.empty()) return true;
         }
 
         if (vInv.size() != 1)
@@ -2132,13 +2162,12 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
         CBloomFilter filter;
         vRecv >> filter;
 
-        LOCK(pfrom->cs_filter);
-
         if (!filter.IsWithinSizeConstraints()) {
             // There is no excuse for sending a too-large filter
             LOCK(cs_main);
             Misbehaving(pfrom->GetId(), 100);
         } else {
+            LOCK(pfrom->cs_filter);
             pfrom->pfilter.reset(new CBloomFilter(filter));
             pfrom->pfilter->UpdateEmptyFull();
             pfrom->fRelayTxes = true;
@@ -2419,7 +2448,7 @@ bool PeerLogicValidation::SendMessages(CNode* pto, std::atomic<bool>& interruptM
         int64_t nNow = GetTimeMicros();
         auto current_time = GetTime<std::chrono::microseconds>();
 
-        if (!IsInitialBlockDownload() && pto->m_next_local_addr_send < current_time) {
+        if (!pto->m_block_relay_only && !IsInitialBlockDownload() && pto->m_next_local_addr_send < current_time) {
             AdvertiseLocal(pto);
             pto->m_next_local_addr_send = PoissonNextSend(current_time, AVG_LOCAL_ADDRESS_BROADCAST_INTERVAL);
         }

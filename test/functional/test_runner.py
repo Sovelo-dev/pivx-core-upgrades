@@ -65,6 +65,8 @@ BASE_SCRIPTS= [
     'mempool_persist.py',                       # ~ 417 sec
     'p2p_quorum_connect.py',                    # ~ 400 sec
     'wallet_reorgsrestore.py',                  # ~ 391 sec
+    'p2p_block_relay_only.py',
+    'p2p_block_relay_limits.py',
     'p2p_addr_relay.py',                        # ~ 380 sec
 
     # vv Tests less than 5m vv

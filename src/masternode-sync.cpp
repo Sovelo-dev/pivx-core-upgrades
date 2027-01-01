@@ -237,14 +237,14 @@ void CMasternodeSync::Process()
     // New sync architecture, regtest only for now.
     if (isRegTestNet) {
         g_connman->ForEachNode([sync](CNode* pnode){
-            return sync->SyncRegtest(pnode);
+            if (!pnode->m_block_relay_only) sync->SyncRegtest(pnode);
         });
         return;
     }
 
     // Mainnet sync
     g_connman->ForEachNodeInRandomOrderContinueIf([sync, fLegacyMnObsolete](CNode* pnode){
-        return sync->SyncWithNode(pnode, fLegacyMnObsolete);
+        return pnode->m_block_relay_only || sync->SyncWithNode(pnode, fLegacyMnObsolete);
     });
 }
 
