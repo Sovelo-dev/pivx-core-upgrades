@@ -92,6 +92,7 @@ BASE_SCRIPTS= [
     'wallet_txn_clone.py --mineblock',          # ~ 143 sec
     'feature_block.py',                         # ~ 140 sec
     'feature_proxy.py',                         # ~ 138 sec
+    'feature_proxy_names.py',
     'rpc_rawtransaction.py',                    # ~ 134 sec
     'p2p_invalid_messages.py',                  # ~ 132 sec
     'feature_easier_wins.py',

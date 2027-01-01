@@ -412,7 +412,7 @@ bool static Socks5(std::string strDest, int port, const ProxyCredentials *auth, 
         if (ret != (ssize_t)vAuth.size()) {
             return error("Error sending authentication to proxy");
         }
-        LogPrint(BCLog::PROXY, "SOCKS5 sending proxy authentication %s:%s\n", auth->username, auth->password);
+        LogPrint(BCLog::PROXY, "SOCKS5 sending proxy authentication\n");
         uint8_t pchRetA[2];
         if ((recvr = InterruptibleRecv(pchRetA, 2, SOCKS5_RECV_TIMEOUT, hSocket)) != IntrRecvError::OK) {
             return error("Error reading proxy authentication response");
@@ -656,9 +656,15 @@ bool ConnectThroughProxy(const proxyType &proxy, const std::string& strDest, int
     }
     // do socks negotiation
     if (proxy.randomize_credentials) {
+        // Give each process its own stream isolation prefix (Bitcoin Core 30.0, MIT).
+        static const std::string prefix = [] {
+            unsigned char bytes[8];
+            GetRandBytes(bytes, sizeof(bytes));
+            return HexStr(bytes);
+        }();
+        static std::atomic<uint64_t> counter{0};
         ProxyCredentials random_auth;
-        static std::atomic_int counter;
-        random_auth.username = random_auth.password = strprintf("%i", counter++);
+        random_auth.username = random_auth.password = prefix + "-" + std::to_string(counter++);
         if (!Socks5(strDest, (uint16_t)port, &random_auth, hSocket)) {
             return false;
         }

@@ -29,11 +29,14 @@ addnode connect to generic DNS name
 - Test getnetworkinfo for each node
 """
 
+import logging
 import os
+import re
 import socket
 
 from test_framework.netutil import test_ipv6_local
 from test_framework.socks5 import Socks5Configuration, Socks5Command, Socks5Server, AddressType
+from test_framework.socks5 import logger as socks5_logger
 from test_framework.test_framework import PivxTestFramework
 from test_framework.util import (
     PORT_MIN,
@@ -59,6 +62,8 @@ class ProxyTest(PivxTestFramework):
         self.num_nodes = 4
 
     def setup_nodes(self):
+        # The mock proxy logs complete commands, including credentials, at INFO.
+        socks5_logger.setLevel(logging.WARNING)
         self.have_ipv6 = test_ipv6_local()
         # Create two proxies on different ports
         # ... one unauthenticated
@@ -158,6 +163,21 @@ class ProxyTest(PivxTestFramework):
 
         return rv
 
+    def check_credentials(self):
+        commands = self.node_test(self.nodes[2], [self.serv2] * 4, True)
+        prefixes = set()
+        names = set()
+        for cmd in commands:
+            # socks5.py returns str(bytearray(...)).
+            match = re.fullmatch(r"bytearray\(b'([0-9a-f]{16})-[0-9]+'\)", cmd.username)
+            assert match
+            assert cmd.username == cmd.password
+            prefixes.add(match.group(1))
+            names.add(cmd.username)
+        assert_equal(len(names), len(commands))
+        assert_equal(len(prefixes), 1)
+        return prefixes.pop()
+
     def run_test(self):
         # basic -proxy
         self.node_test(self.nodes[0], [self.serv1, self.serv1, self.serv1, self.serv1], False)
@@ -165,11 +185,19 @@ class ProxyTest(PivxTestFramework):
         # -proxy plus -onion
         self.node_test(self.nodes[1], [self.serv1, self.serv1, self.serv2, self.serv1], False)
 
-        # -proxy plus -onion, -proxyrandomize
-        rv = self.node_test(self.nodes[2], [self.serv2, self.serv2, self.serv2, self.serv2], True)
-        # Check that credentials as used for -proxyrandomize connections are unique
-        credentials = set((x.username,x.password) for x in rv)
-        assert_equal(len(credentials), len(rv))
+        # Keep the same proxy running across a restart.
+        node = self.nodes[2]
+        before = self.check_credentials()
+        debug_log = os.path.join(node.datadir, 'regtest', 'debug.log')
+        offset = os.path.getsize(debug_log)
+        self.restart_node(2, node.extra_args + ['-debug=proxy'])
+        after = self.check_credentials()
+        assert before != after
+        with open(debug_log, 'rb') as log:
+            contents = log.read()
+        assert b'SOCKS5 sending proxy authentication' in contents[offset:]
+        assert before.encode() not in contents
+        assert after.encode() not in contents
 
         if self.have_ipv6:
             # proxy on IPv6 localhost
