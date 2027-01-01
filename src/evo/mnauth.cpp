@@ -60,7 +60,11 @@ void CMNAuth::PushMNAUTH(CNode* pnode, CConnman& connman)
 bool CMNAuth::ProcessMessage(CNode* pnode, const std::string& strCommand, CDataStream& vRecv, CConnman& connman, CValidationState& state)
 {
     if (!g_tiertwo_sync_state.IsBlockchainSynced()) {
-        // we can't verify MNAUTH messages when we don't have the latest MN list
+        // The greeting comes at the start of a connection. Let the peer retry with a fresh one.
+        if (strCommand == NetMsgType::MNAUTH && pnode->m_masternode_connection) {
+            LogPrint(BCLog::NET_MN, "CMNAuth::%s -- Disconnecting masternode after MNAUTH before chain sync, peer=%d\n", __func__, pnode->GetId());
+            pnode->fDisconnect = true;
+        }
         return true;
     }
 

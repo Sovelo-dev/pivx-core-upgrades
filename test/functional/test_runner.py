@@ -139,6 +139,8 @@ BASE_SCRIPTS= [
     'rpc_whitelist_review.py',
     'wallet_labels.py',                         # ~ 57 sec
     'rpc_signmessage.py',                       # ~ 54 sec
+    'p2p_mnauth_before_sync.py',
+    'p2p_mnauth_before_sync_review.py',
     'p2p_leak.py',                              # ~ 54 sec
     'wallet_resendwallettransactions.py',       # ~ 53 sec
     'mempool_resurrect.py',                     # ~ 51 sec
