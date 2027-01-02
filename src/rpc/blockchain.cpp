@@ -6,6 +6,7 @@
 // file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
 #include "blockfilter.h"
+#include "index/blockfilterindex.h"
 #include "budget/budgetmanager.h"
 #include "chainparams.h"
 #include "checkpoints.h"
@@ -346,26 +347,46 @@ UniValue getcompactblocks(const JSONRPCRequest& request)
 
 static constexpr size_t MAX_FILTER_READ_BYTES = 10000000;
 
-static std::vector<std::pair<const CBlockIndex*, GCSFilter>> ReadBlockFilters(const UniValue& params)
+static std::vector<std::pair<const CBlockIndex*, std::vector<unsigned char>>>
+ReadBlockFilters(const std::vector<const CBlockIndex*>& blocks)
 {
-    std::vector<std::pair<const CBlockIndex*, GCSFilter>> filters;
+    std::vector<std::pair<const CBlockIndex*, std::vector<unsigned char>>> filters;
     size_t bytes = 0;
-    for (const auto* pindex : GetBlockRange(params)) {
-        CBlock block;
-        bool mutated = false;
-        if (!ReadBlockFromDisk(block, pindex) || BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated)
-            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block from disk");
-
-        CBlockUndo undo;
-        if (pindex->nHeight > 0 && (!UndoReadFromDisk(undo, pindex) || undo.vtxundo.size() + 1 != block.vtx.size()))
-            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read undo data from disk");
-
-        filters.emplace_back(pindex, BasicBlockFilter(block, undo));
-        bytes += ::GetSerializeSize(block, CLIENT_VERSION) + ::GetSerializeSize(undo, CLIENT_VERSION);
+    for (const auto* block : blocks) {
+        BlockFilterIndex::Entry entry;
+        if (g_block_filter_index && g_block_filter_index->Read(block, entry)) {
+            bytes += entry.filter.size();
+            filters.emplace_back(block, std::move(entry.filter));
+        } else {
+            try {
+                filters.emplace_back(block, MakeBlockFilter(block, bytes));
+            } catch (const std::runtime_error& e) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, e.what());
+            }
+        }
         if (bytes >= MAX_FILTER_READ_BYTES) break;
     }
-    CheckRangeIsActive(filters.back().first);
     return filters;
+}
+
+UniValue getindexinfo(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size())
+        throw std::runtime_error(
+            "getindexinfo\n"
+            "\nReturn enabled indexes. Each lists synced and best_block_height on the active chain (-1 if empty).\n");
+
+    UniValue result(UniValue::VOBJ);
+    if (g_block_filter_index) {
+        LOCK(cs_main);
+        const auto* tip = chainActive.Tip();
+        const auto* best = tip ? chainActive.FindFork(g_block_filter_index->GetBest()) : nullptr;
+        UniValue info(UniValue::VOBJ);
+        info.pushKV("synced", best == tip);
+        info.pushKV("best_block_height", best ? best->nHeight : -1);
+        result.pushKV("basic block filter index", info);
+    }
+    return result;
 }
 
 UniValue getblockfilters(const JSONRPCRequest& request)
@@ -383,7 +404,8 @@ UniValue getblockfilters(const JSONRPCRequest& request)
             "in height order. Each entry has height, hash and filter (hex). The filter key\n"
             "is the last 16 bytes of the displayed block hash in reverse order.\n"
             "The list stops at the tip or after the block that brings the total size of\n"
-            "blocks and undo data to 10000000 bytes or more. If fewer blocks arrive than\n"
+            "data read to 10000000 bytes or more. Stored filters count by encoded size,\n"
+            "other blocks by block and undo size. If fewer blocks arrive than\n"
             "requested, continue at the next height. If previousblockhash differs from\n"
             "your last hash, the chain changed. Go back several blocks and try again.\n"
             "\nSearch for whole scripts in every form of a key (ordinary address, public\n"
@@ -395,7 +417,8 @@ UniValue getblockfilters(const JSONRPCRequest& request)
             HelpExampleCli("getblockfilters", "100 10") +
             HelpExampleRpc("getblockfilters", "100, 10"));
 
-    const auto filters = ReadBlockFilters(request.params);
+    const auto filters = ReadBlockFilters(GetBlockRange(request.params));
+    CheckRangeIsActive(filters.back().first);
     UniValue result(UniValue::VOBJ);
     const auto* previous = filters.front().first->pprev;
     if (previous)
@@ -405,7 +428,7 @@ UniValue getblockfilters(const JSONRPCRequest& request)
         UniValue entry(UniValue::VOBJ);
         entry.pushKV("height", item.first->nHeight);
         entry.pushKV("hash", item.first->GetBlockHash().GetHex());
-        entry.pushKV("filter", HexStr(item.second.GetEncoded()));
+        entry.pushKV("filter", HexStr(item.second));
         list.push_back(entry);
     }
     result.pushKV("filters", list);
@@ -421,12 +444,15 @@ UniValue getblockfilterheader(const JSONRPCRequest& request)
             "\nReturn the BIP 157 header for a range of basic filters. No wallet or index is required.\n"
             "\nArguments\n"
             "1. start_height     (integer, required) First block, from 0 through the tip.\n"
-            "2. count            (integer, required) From 1 to 1000 blocks.\n"
+            "2. count            (integer, required) From 1 to 1000 blocks. With -blockfilterindex,\n"
+            "                    start 0 and a zero previous header allow up to 2147483647.\n"
+            "                    Retry later if more than 1000 blocks are missing from the index.\n"
             "3. previous_header  (string, optional) 64 hex digits, default all zeros.\n"
             "\nResult\n"
             "An object with height and hash of the last block read and its header (hex).\n"
             "Reading stops at the tip or after the block that brings the total size of\n"
-            "blocks and undo data to 10000000 bytes or more.\n"
+            "data read to 10000000 bytes or more, as for getblockfilters. A stored header\n"
+            "can skip the indexed prefix when starting from genesis.\n"
             "\nUse getblockfilters on one server, compute the header yourself and ask\n"
             "another server for it. Compare ranges ending at the same height and hash.\n"
             "Continue at the next height with your header as previous_header. Starting\n"
@@ -447,11 +473,43 @@ UniValue getblockfilterheader(const JSONRPCRequest& request)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "previous_header must be a string");
         header = ParseHashV(params[2], "previous_header");
     }
-    const auto filters = ReadBlockFilters(params);
-    for (const auto& item : filters)
-        header = BlockFilterHeader(item.second, header);
+    std::vector<const CBlockIndex*> blocks;
+    const CBlockIndex* last = nullptr;
+    int32_t start, count;
+    if (g_block_filter_index && header.IsNull() && params[0].isNum() &&
+        ParseInt32(params[0].getValStr(), &start) && start == 0) {
+        if (!params[1].isNum() || !ParseInt32(params[1].getValStr(), &count) || count < 1)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected an integer count from 1 to 2147483647");
 
-    const auto* last = filters.back().first;
+        const CBlockIndex* from;
+        {
+            LOCK(cs_main);
+            if (!chainActive.Tip()) throw JSONRPCError(RPC_INVALID_PARAMETER, "Block height out of range");
+            last = chainActive[std::min(count - 1, chainActive.Height())];
+            from = chainActive.FindFork(g_block_filter_index->GetBest());
+            if (from && from->nHeight > last->nHeight) from = last;
+        }
+        BlockFilterIndex::Entry entry;
+        if (from && g_block_filter_index->Read(from, entry))
+            header = entry.header;
+        else
+            from = nullptr;
+        const int height = from ? from->nHeight : -1;
+        if (last->nHeight - int64_t(height) > 1000)
+            throw JSONRPCError(RPC_MISC_ERROR, strprintf(
+                "The block filter index is not ready for this question, it has reached height %d", height));
+
+        // Follow the captured ancestry even if the active chain changes during the read.
+        for (auto* block = last; block != from; block = block->pprev) blocks.push_back(block);
+        std::reverse(blocks.begin(), blocks.end());
+    } else {
+        blocks = GetBlockRange(params);
+    }
+    for (const auto& item : ReadBlockFilters(blocks)) {
+        header = BlockFilterHeader(BlockFilterHash(item.second), header);
+        last = item.first;
+    }
+    CheckRangeIsActive(last);
     UniValue result(UniValue::VOBJ);
     result.pushKV("height", last->nHeight);
     result.pushKV("hash", last->GetBlockHash().GetHex());
@@ -2131,6 +2189,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getbestsaplinganchor",   &getbestsaplinganchor,   true,  {} },
     { "blockchain",         "getsaplingtreestate",    &getsaplingtreestate,    true,  {"hash_or_height"} },
     { "blockchain",         "getcompactblocks",       &getcompactblocks,       true,  {"start_height","count"} },
+    { "blockchain",         "getindexinfo",           &getindexinfo,           true,  {} },
     { "blockchain",         "getblockfilters",        &getblockfilters,        true,  {"start_height","count"} },
     { "blockchain",         "getblockfilterheader",   &getblockfilterheader,   true,  {"start_height","count","previous_header"} },
     { "blockchain",         "getcompactmempool",      &getcompactmempool,      true,  {"known"} },

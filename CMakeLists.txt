@@ -252,6 +252,7 @@ set(SERVER_SOURCES
         ./src/addrdb.cpp
         ./src/addrman.cpp
         ./src/blockfilter.cpp
+        ./src/index/blockfilterindex.cpp
         ./src/bloom.cpp
         ./src/blocksignature.cpp
         ./src/chain.cpp

@@ -110,6 +110,9 @@ BITCOIN_TESTS =\
   test/blockfilter_review_tests.cpp \
   test/blockfilter_tests.cpp \
   test/blockfilter_rpc_tests.cpp \
+  test/filterchain.h \
+  test/blockfilterindex_review_tests.cpp \
+  test/blockfilterindex_tests.cpp \
   test/bloom_tests.cpp \
   test/bls_tests.cpp \
   test/budget_tests.cpp \

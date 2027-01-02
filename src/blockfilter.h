@@ -55,6 +55,8 @@ static constexpr uint32_t BASIC_FILTER_M = 784931;
 GCSFilter::Params BasicFilterParams(const uint256& block_hash);
 GCSFilter BasicBlockFilter(const CBlock& block, const CBlockUndo& block_undo);
 
+uint256 BlockFilterHash(const std::vector<unsigned char>& encoded);
+uint256 BlockFilterHeader(const uint256& hash, const uint256& prev_header);
 uint256 BlockFilterHeader(const GCSFilter& filter, const uint256& prev_header);
 
 #endif // PIVX_BLOCKFILTER_H

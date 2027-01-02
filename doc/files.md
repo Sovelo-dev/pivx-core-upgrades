@@ -5,6 +5,7 @@ pivx.conf           | contains configuration settings for pivxd or pivx-qt
 pivxd.pid           | stores the process id of pivxd while running
 blocks/blk000??.dat | block data (custom, 128 MiB per file); since 0.8.0
 blocks/rev000??.dat | block undo data (custom); since 0.8.0 (format changed since pre-0.8)
+indexes/blockfilter/* | optional basic block filters and headers (LevelDB, enabled by -blockfilterindex)
 blocks/index/*      | block index (LevelDB); since 0.8.0
 chainstate/*        | blockchain state database (LevelDB); since 0.8.0
 database/*          | BDB database environment; only used for wallet since 0.8.0; moved to wallets/ directory on new installs since 0.16.0

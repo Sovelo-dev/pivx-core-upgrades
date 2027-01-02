@@ -159,6 +159,8 @@ BITCOIN_CORE_H = \
   base58.h \
   bip38.h \
   blockfilter.h \
+  index/base.h \
+  index/blockfilterindex.h \
   bloom.h \
   blocksignature.h \
   bls/bls_batchverifier.h \
@@ -372,6 +374,7 @@ libbitcoin_server_a_SOURCES = \
   addrdb.cpp \
   addrman.cpp \
   blockfilter.cpp \
+  index/blockfilterindex.cpp \
   bloom.cpp \
   blocksignature.cpp \
   bls/bls_ies.cpp \

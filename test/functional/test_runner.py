@@ -157,6 +157,8 @@ BASE_SCRIPTS= [
     'rpc_treestate.py',
     'rpc_compactblocks.py',
     'rpc_blockfilters.py',
+    'rpc_blockfilterindex.py',
+    'rpc_blockfilterindex_review.py',
     'rpc_blockfilterheader_review.py',
     'rpc_compactmempool.py',
     'wallet_disable.py',                        # ~ 50 sec

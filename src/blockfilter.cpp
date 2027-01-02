@@ -131,9 +131,17 @@ GCSFilter BasicBlockFilter(const CBlock& block, const CBlockUndo& block_undo)
 }
 
 // BIP 157 Filter Headers, adapted from Bitcoin Core 0.21.0 (MIT).
+uint256 BlockFilterHash(const std::vector<unsigned char>& encoded)
+{
+    return Hash(encoded.begin(), encoded.end());
+}
+
+uint256 BlockFilterHeader(const uint256& hash, const uint256& prev_header)
+{
+    return Hash(hash.begin(), hash.end(), prev_header.begin(), prev_header.end());
+}
+
 uint256 BlockFilterHeader(const GCSFilter& filter, const uint256& prev_header)
 {
-    const auto& bytes = filter.GetEncoded();
-    const uint256 hash = Hash(bytes.begin(), bytes.end());
-    return Hash(hash.begin(), hash.end(), prev_header.begin(), prev_header.end());
+    return BlockFilterHeader(BlockFilterHash(filter.GetEncoded()), prev_header);
 }

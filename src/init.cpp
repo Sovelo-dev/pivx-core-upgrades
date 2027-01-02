@@ -13,6 +13,7 @@
 #endif
 
 #include "init.h"
+#include "index/blockfilterindex.h"
 
 #include "activemasternode.h"
 #include "addrman.h"
@@ -189,6 +190,7 @@ static boost::thread_group blockImport;
 static CScheduler scheduler;
 void Interrupt()
 {
+    if (g_block_filter_index) g_block_filter_index->Interrupt();
     InterruptHTTPServer();
     InterruptHTTPRPC();
     InterruptRPC();
@@ -234,6 +236,7 @@ void Shutdown()
     // using the other before destroying them.
     if (peerLogic) UnregisterValidationInterface(peerLogic.get());
     if (g_connman) g_connman->Stop();
+    g_block_filter_index.reset();
 
     StopTorControl();
 
@@ -420,6 +423,7 @@ std::string HelpMessage(HelpMessageMode mode)
     strUsage += HelpMessageOpt("-paramsdir=<dir>", strprintf("Specify zk params directory (default: %s)", ZC_GetParamsDir().string()));
     strUsage += HelpMessageOpt("-debuglogfile=<file>", strprintf("Specify location of debug log file: this can be an absolute path or a path relative to the data directory (default: %s)", DEFAULT_DEBUGLOGFILE));
     strUsage += HelpMessageOpt("-disablesystemnotifications", strprintf("Disable OS notifications for incoming transactions (default: %u)", 0));
+    strUsage += HelpMessageOpt("-blockfilterindex=<type>", "Store basic filters and headers for light wallets (no value, 1 or basic to enable, default 0). Allow about 93 bytes per block for small filters.");
     strUsage += HelpMessageOpt("-dbcache=<n>", strprintf("Set database cache size in megabytes (%d to %d, default: %d)", nMinDbCache, nMaxDbCache, nDefaultDbCache));
     strUsage += HelpMessageOpt("-loadblock=<file>", "Imports blocks from external blk000??.dat file on startup");
     strUsage += HelpMessageOpt("-maxreorg=<n>", strprintf("Set the Maximum reorg depth (default: %u)", DEFAULT_MAX_REORG_DEPTH));
@@ -1462,6 +1466,11 @@ bool AppInitMain()
 
     // ********************************************************* Step 7: load block chain
 
+    const std::string filterType = gArgs.GetArg("-blockfilterindex", "0");
+    const bool filterIndex = filterType != "0";
+    if (filterIndex && !filterType.empty() && filterType != "1" && filterType != "basic")
+        return UIError(strprintf(_("Unknown -blockfilterindex value %s"), filterType));
+
     fReindex = gArgs.GetBoolArg("-reindex", false);
     bool fReindexChainState = gArgs.GetBoolArg("-reindex-chainstate", false);
 
@@ -1469,15 +1478,18 @@ bool AppInitMain()
     int64_t nTotalCache = (gArgs.GetArg("-dbcache", nDefaultDbCache) << 20);
     nTotalCache = std::max(nTotalCache, nMinDbCache << 20); // total cache cannot be less than nMinDbCache
     nTotalCache = std::min(nTotalCache, nMaxDbCache << 20); // total cache cannot be greater than nMaxDbcache
+    const int64_t filterCache = filterIndex ? std::min<int64_t>(nTotalCache / 8, 16 << 20) : 0;
     int64_t nBlockTreeDBCache = nTotalCache / 8;
     nBlockTreeDBCache = std::min(nBlockTreeDBCache, (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX) ? nMaxBlockDBAndTxIndexCache : nMaxBlockDBCache) << 20);
     nTotalCache -= nBlockTreeDBCache;
+    nTotalCache -= filterCache;
     int64_t nCoinDBCache = std::min(nTotalCache / 2, (nTotalCache / 4) + (1 << 23)); // use 25%-50% of the remainder for disk cache
     nCoinDBCache = std::min(nCoinDBCache, nMaxCoinsDBCache << 20); // cap total coins db cache
     nTotalCache -= nCoinDBCache;
     nCoinCacheUsage = nTotalCache; // the rest goes to in-memory cache
     LogPrintf("Cache configuration:\n");
     LogPrintf("* Using %.1fMiB for block index database\n", nBlockTreeDBCache * (1.0 / 1024 / 1024));
+    if (filterIndex) LogPrintf("* Using %.1fMiB for block filter index database\n", filterCache * (1.0 / 1024 / 1024));
     LogPrintf("* Using %.1fMiB for chain state database\n", nCoinDBCache * (1.0 / 1024 / 1024));
     LogPrintf("* Using %.1fMiB for in-memory UTXO set\n", nCoinCacheUsage * (1.0 / 1024 / 1024));
 
@@ -1672,6 +1684,17 @@ bool AppInitMain()
     if (!est_filein.IsNull())
         mempool.ReadFeeEstimates(est_filein);
     fFeeEstimatesInitialized = true;
+
+    if (filterIndex) {
+        try {
+            g_block_filter_index = std::make_unique<BlockFilterIndex>(
+                filterCache, false, fReindex || gArgs.GetBoolArg("-resync", false));
+        } catch (const std::exception&) {
+            return UIError(strprintf(_("The block filter index in %s cannot be opened. Delete this folder and start again"),
+                                     BlockFilterIndex::Path().string()));
+        }
+        g_block_filter_index->Start();
+    }
 
 // ********************************************************* Step 8: Backup and Load wallet
 #ifdef ENABLE_WALLET
