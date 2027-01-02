@@ -33,6 +33,15 @@ LIBBITCOIN_COMMON=libbitcoin_common.a
 LIBBITCOIN_CLI=libbitcoin_cli.a
 LIBBITCOIN_UTIL=libbitcoin_util.a
 LIBBITCOIN_CRYPTO=crypto/libbitcoin_crypto.a
+if ENABLE_ARM_SHANI
+LIBBITCOIN_CRYPTO += crypto/libbitcoin_crypto_arm_shani.a
+crypto_libbitcoin_crypto_arm_shani_a_CPPFLAGS = $(AM_CPPFLAGS) $(PIC_FLAGS)
+crypto_libbitcoin_crypto_arm_shani_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIC_FLAGS) $(ARM_SHANI_CXXFLAGS)
+crypto_libbitcoin_crypto_arm_shani_a_SOURCES = crypto/sha256_arm_shani.cpp
+# On the first parallel build the compiler has not recorded header dependencies yet.
+crypto/libbitcoin_crypto_arm_shani_a-sha256_arm_shani.$(OBJEXT): config/pivx-config.h
+crypto/libbitcoin_crypto_a-sha256.$(OBJEXT): config/pivx-config.h
+endif
 LIBBITCOIN_ZEROCOIN=libzerocoin/libbitcoin_zerocoin.a
 LIBBITCOINQT=qt/libbitcoinqt.a
 LIBSECP256K1=secp256k1/libsecp256k1.la

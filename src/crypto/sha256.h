@@ -7,6 +7,15 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string>
+
+namespace sha256_implementation {
+// Reserve 1 and 2 for SSE4 and AVX2 as in Bitcoin Core.
+enum UseImplementation : uint8_t { STANDARD = 0, USE_SHANI = 4, USE_ALL = USE_SHANI };
+}
+
+/** Select a tested implementation and return its name for the startup log. */
+std::string SHA256AutoDetect(sha256_implementation::UseImplementation use_implementation = sha256_implementation::USE_ALL);
 
 /** A hasher class for SHA-256. */
 class CSHA256

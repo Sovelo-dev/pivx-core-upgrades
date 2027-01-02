@@ -49,6 +49,20 @@ static void SHA256_32b(benchmark::State& state)
     }
 }
 
+static void SHA256_STANDARD(benchmark::State& state)
+{
+    SHA256AutoDetect(sha256_implementation::STANDARD);
+    SHA256(state);
+    SHA256AutoDetect();
+}
+
+static void SHA256_32b_STANDARD(benchmark::State& state)
+{
+    SHA256AutoDetect(sha256_implementation::STANDARD);
+    SHA256_32b(state);
+    SHA256AutoDetect();
+}
+
 static void SHA512(benchmark::State& state)
 {
     uint8_t hash[CSHA512::OUTPUT_SIZE];
@@ -78,8 +92,10 @@ static void FastRandom_1bit(benchmark::State& state)
 BENCHMARK(RIPEMD160, 440);
 BENCHMARK(SHA1, 570);
 BENCHMARK(SHA256, 340);
+BENCHMARK(SHA256_STANDARD, 340);
 BENCHMARK(SHA512, 330);
 
 BENCHMARK(SHA256_32b, 4700 * 1000);
+BENCHMARK(SHA256_32b_STANDARD, 4700 * 1000);
 BENCHMARK(FastRandom_32bit, 110 * 1000 * 1000);
 BENCHMARK(FastRandom_1bit, 440 * 1000 * 1000);

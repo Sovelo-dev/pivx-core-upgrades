@@ -187,6 +187,8 @@ BITCOIN_TESTS =\
   test/uint256_tests.cpp \
   test/univalue_tests.cpp \
   test/util_tests.cpp \
+  test/sha256_implementation_tests.cpp \
+  test/sha256_reference_tests.cpp \
   test/sha256compress_tests.cpp \
   test/pos_rules_tests.cpp \
   test/release_distance_tests.cpp \

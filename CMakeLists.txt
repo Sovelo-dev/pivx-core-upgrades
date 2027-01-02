@@ -404,6 +404,12 @@ set(BITCOIN_CRYPTO_SOURCES
         ./src/crypto/sph_skein.h
         ./src/crypto/sph_types.h
         )
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/config/pivx-config.h" ARM_SHANI_CONFIG
+     REGEX "^#define ENABLE_ARM_SHANI 1$")
+if(ARM_SHANI_CONFIG)
+    list(APPEND BITCOIN_CRYPTO_SOURCES ./src/crypto/sha256_arm_shani.cpp)
+    set_source_files_properties(./src/crypto/sha256_arm_shani.cpp PROPERTIES COMPILE_FLAGS "-march=armv8-a+crc+crypto")
+endif()
 add_library(BITCOIN_CRYPTO_A STATIC ${BITCOIN_CRYPTO_SOURCES})
 target_include_directories(BITCOIN_CRYPTO_A PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 

@@ -2,12 +2,33 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#ifdef HAVE_CONFIG_H
+#include "config/pivx-config.h"
+#endif
+
 #include "crypto/sha256.h"
 
 #include "crypto/common.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cassert>
 #include <string.h>
 #include <stdexcept>
+
+#if defined(ENABLE_ARM_SHANI) && !defined(BUILD_BITCOIN_INTERNAL)
+#if defined(__linux__)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#elif defined(__APPLE__)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
+
+namespace sha256_arm_shani {
+void Transform(uint32_t* s, const unsigned char* chunk, size_t blocks);
+}
+#endif
 
 // Internal implementation code.
 namespace
@@ -128,8 +149,80 @@ void Transform(uint32_t* s, const unsigned char* chunk)
     s[7] += h;
 }
 
+void TransformBlocks(uint32_t* s, const unsigned char* chunk, size_t blocks)
+{
+    for (; blocks > 0; --blocks, chunk += 64) {
+        Transform(s, chunk);
+    }
+}
 } // namespace sha256
+
+using TransformType = void (*)(uint32_t*, const unsigned char*, size_t);
+// GUI threads may already be hashing. Only the pointer changes.
+std::atomic<TransformType> Transform{sha256::TransformBlocks};
+
+bool SelfTest(TransformType transform)
+{
+    static constexpr uint32_t expected[9][8] = {
+        {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
+        {0x525fe3fb, 0x74db73fc, 0x09ad8cc0, 0x52f58946, 0xd95b6e42, 0xc9307444, 0x27c6cf1c, 0xfba8f818},
+        {0x3834b254, 0x8c1ef4c7, 0x98ae8c6d, 0x8c058c48, 0xf5779f66, 0xe3222ab9, 0xfdf3a2d6, 0x94a97596},
+        {0x28961c89, 0x17b70097, 0x622cfae3, 0xbdf8f224, 0xc001bc6b, 0x888a2cda, 0xd029061a, 0x8ca0e1a4},
+        {0x7e1681d3, 0xdf8d20c1, 0x323c8d51, 0x8a243323, 0x6dbe7d9c, 0x1f0f4972, 0x8bd7feaa, 0xfac9f38a},
+        {0x9ed480bb, 0x6c578b8a, 0x8cf43c51, 0xab69261d, 0x970e8f46, 0x077b4573, 0x9ffcdd59, 0xf2b06343},
+        {0x97b3863c, 0x7df4d98f, 0x101b12c4, 0x6b61331d, 0xaa161076, 0xb8dc417f, 0x4f8669de, 0x07f3f951},
+        {0xf3a22857, 0x2f690e8e, 0xed67f12a, 0xd155e4d4, 0xdaa744c7, 0x3481e304, 0xb4f0b6c1, 0x09cb3810},
+        {0xaf417347, 0xaf16bc52, 0x4f11d890, 0xf56409ef, 0x9f4bd945, 0x1e80047c, 0x1b9a45a0, 0x62b9a0e2},
+    };
+    alignas(16) unsigned char data[513];
+    for (size_t i = 0; i < 512; ++i) {
+        data[i + 1] = static_cast<unsigned char>(31 * i + 7 * (i / 64) + 5);
+    }
+    for (size_t n = 0; n <= 8; ++n) {
+        uint32_t state[8];
+        sha256::Initialize(state);
+        transform(state, data + 1, n);
+        if (!std::equal(state, state + 8, expected[n])) return false;
+    }
+    return true;
+}
+
+#if defined(ENABLE_ARM_SHANI) && !defined(BUILD_BITCOIN_INTERNAL)
+bool HasArmSHA256()
+{
+#if defined(__linux__)
+    return (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0;
+#elif defined(__APPLE__)
+    int supported = 0;
+    size_t size = sizeof(supported);
+    return sysctlbyname("hw.optional.arm.FEAT_SHA256", &supported, &size, nullptr, 0) == 0 && supported == 1;
+#else
+    return false;
+#endif
+}
+#endif
 } // namespace
+
+// Selection and self-test follow Bitcoin Core 0.15.0, the argument follows 26.0 (MIT).
+std::string SHA256AutoDetect(sha256_implementation::UseImplementation use_implementation)
+{
+    Transform.store(sha256::TransformBlocks, std::memory_order_relaxed);
+    std::string name = "standard";
+#if defined(ENABLE_ARM_SHANI) && !defined(BUILD_BITCOIN_INTERNAL)
+    if ((use_implementation & sha256_implementation::USE_SHANI) && HasArmSHA256()) {
+        if (SelfTest(sha256_arm_shani::Transform)) {
+            Transform.store(sha256_arm_shani::Transform, std::memory_order_relaxed);
+            name = "arm_shani(1way)";
+        } else {
+            name = "standard (arm_shani failed its self test)";
+        }
+    }
+#else
+    (void)use_implementation;
+#endif
+    assert(SelfTest(Transform.load(std::memory_order_relaxed)));
+    return name;
+}
 
 
 ////// SHA-256
@@ -141,26 +234,26 @@ CSHA256::CSHA256() : bytes(0)
 
 CSHA256& CSHA256::Write(const unsigned char* data, size_t len)
 {
-    const unsigned char* end = data + len;
     size_t bufsize = bytes % 64;
-    if (bufsize && bufsize + len >= 64) {
-        // Fill the buffer, and process it.
-        memcpy(buf + bufsize, data, 64 - bufsize);
-        bytes += 64 - bufsize;
-        data += 64 - bufsize;
-        sha256::Transform(s, buf);
+    if (bufsize && len >= 64 - bufsize) {
+        const size_t fill = 64 - bufsize;
+        memcpy(buf + bufsize, data, fill);
+        bytes += fill;
+        data += fill;
+        len -= fill;
+        Transform.load(std::memory_order_relaxed)(s, buf, 1);
         bufsize = 0;
     }
-    while (end >= data + 64) {
-        // Process full chunks directly from the source.
-        sha256::Transform(s, data);
-        bytes += 64;
-        data += 64;
+    if (len >= 64) {
+        const size_t blocks = len / 64;
+        Transform.load(std::memory_order_relaxed)(s, data, blocks);
+        bytes += blocks * 64;
+        data += blocks * 64;
+        len %= 64;
     }
-    if (end > data) {
-        // Fill the buffer with what remains.
-        memcpy(buf + bufsize, data, end - data);
-        bytes += end - data;
+    if (len) {
+        memcpy(buf + bufsize, data, len);
+        bytes += len;
     }
     return *this;
 }

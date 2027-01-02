@@ -169,6 +169,8 @@ BASE_SCRIPTS= [
     'feature_help.py',                          # ~ 30 sec
     'feature_release_heights.py',
     'feature_release_heights_chain.py',
+    'feature_sha256.py',
+    'feature_sha256_chain.py',
     'feature_shutdown.py',
 
     # Don't append tests at the end to avoid merge conflicts

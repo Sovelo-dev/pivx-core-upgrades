@@ -21,6 +21,7 @@
 #include "checkpoints.h"
 #include "compat/sanity.h"
 #include "consensus/upgrades.h"
+#include "crypto/sha256.h"
 #include "fs.h"
 #include "httpserver.h"
 #include "httprpc.h"
@@ -1170,6 +1171,8 @@ static bool LockDataDirectory(bool probeOnly)
 bool AppInitSanityChecks()
 {
     // ********************************************************* Step 4: sanity checks
+
+    LogPrintf("Using the '%s' SHA256 implementation\n", SHA256AutoDetect());
 
     // Initialize elliptic curve code
     RandomInit();

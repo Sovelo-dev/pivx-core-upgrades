@@ -378,6 +378,7 @@ enable_sse42=no
 enable_sse41=no
 enable_avx2=no
 enable_shani=no
+enable_arm_shani=no
 
 if test "x$use_asm" = "xyes"; then
 
@@ -474,6 +475,26 @@ AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
     vmull_p64(0, 0);
   ]])],
  [ AC_MSG_RESULT([yes]); enable_arm_crc=yes; ],
+ [ AC_MSG_RESULT([no])]
+)
+CXXFLAGS="$TEMP_CXXFLAGS"
+
+ARM_SHANI_CXXFLAGS="-march=armv8-a+crc+crypto"
+CXXFLAGS="$TEMP_CXXFLAGS $ARM_SHANI_CXXFLAGS"
+AC_MSG_CHECKING([for AArch64 SHA-256 intrinsics])
+AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+    #ifndef __aarch64__
+    #error AArch64 required
+    #endif
+    #include <arm_neon.h>
+  ]],[[
+    uint32x4_t v = vdupq_n_u32(0);
+    v = vsha256hq_u32(v, v, v);
+    v = vsha256h2q_u32(v, v, v);
+    v = vsha256su0q_u32(v, v);
+    (void)vsha256su1q_u32(v, v, v);
+  ]])],
+ [ AC_MSG_RESULT([yes]); enable_arm_shani=yes; AC_DEFINE([ENABLE_ARM_SHANI], [1], [Build ARM SHA-256 intrinsics]) ],
  [ AC_MSG_RESULT([no])]
 )
 CXXFLAGS="$TEMP_CXXFLAGS"
@@ -1515,6 +1536,7 @@ AM_CONDITIONAL([ENABLE_SSE42], [test x$enable_sse42 = xyes])
 AM_CONDITIONAL([ENABLE_SSE41], [test x$enable_sse41 = xyes])
 AM_CONDITIONAL([ENABLE_AVX2], [test x$enable_avx2 = xyes])
 AM_CONDITIONAL([ENABLE_SHANI], [test x$enable_shani = xyes])
+AM_CONDITIONAL([ENABLE_ARM_SHANI], [test x$enable_arm_shani = xyes])
 AM_CONDITIONAL([ENABLE_ARM_CRC], [test x$enable_arm_crc = xyes])
 AM_CONDITIONAL([USE_ASM], [test x$use_asm = xyes])
 AM_CONDITIONAL([WORDS_BIGENDIAN], [test x$ac_cv_c_bigendian = xyes])
@@ -1560,6 +1582,7 @@ AC_SUBST(SSE41_CXXFLAGS)
 AC_SUBST(AVX2_CXXFLAGS)
 AC_SUBST(SHANI_CXXFLAGS)
 AC_SUBST(ARM_CRC_CXXFLAGS)
+AC_SUBST(ARM_SHANI_CXXFLAGS)
 AC_SUBST(LIBTOOL_APP_LDFLAGS)
 AC_SUBST(USE_UPNP)
 AC_SUBST(USE_QTCHARTS)
