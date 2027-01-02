@@ -30,6 +30,7 @@
 #include "miner.h"
 #include "netbase.h"
 #include "net_processing.h"
+#include "privatebroadcast.h"
 #include "policy/feerate.h"
 #include "policy/policy.h"
 #include "rpc/register.h"
@@ -455,6 +456,7 @@ std::string HelpMessage(HelpMessageMode mode)
     strUsage += HelpMessageOpt("-maxconnections=<n>", strprintf("Maintain at most <n> connections to peers (default: %u)", DEFAULT_MAX_PEER_CONNECTIONS));
     strUsage += HelpMessageOpt("-maxreceivebuffer=<n>", strprintf("Maximum per-connection receive buffer, <n>*1000 bytes (default: %u)", DEFAULT_MAXRECEIVEBUFFER));
     strUsage += HelpMessageOpt("-maxsendbuffer=<n>", strprintf("Maximum per-connection send buffer, <n>*1000 bytes (default: %u)", DEFAULT_MAXSENDBUFFER));
+    strUsage += HelpMessageOpt("-privatebroadcast", PrivateBroadcastHelp() + " (default off)");
     strUsage += HelpMessageOpt("-onion=<ip:port>", strprintf("Use separate SOCKS5 proxy to reach peers via Tor hidden services (default: %s)", "-proxy"));
     strUsage += HelpMessageOpt("-onlynet=<net>", "Only connect to nodes in network <net> (ipv4, ipv6 or onion)");
     strUsage += HelpMessageOpt("-permitbaremultisig", strprintf("Relay non-P2SH multisig (default: %u)", DEFAULT_PERMIT_BAREMULTISIG));
@@ -1390,6 +1392,17 @@ bool AppInitMain()
             SetProxy(NET_ONION, addrOnion);
             SetReachable(NET_ONION, true);
         }
+    }
+
+    if (gArgs.GetBoolArg("-privatebroadcast", DEFAULT_PRIVATE_BROADCAST)) {
+        if (gArgs.IsArgSet("-connect"))
+            return UIError(_("-privatebroadcast cannot be used with -connect"));
+        if (gArgs.GetBoolArg("-masternode", DEFAULT_MASTERNODE))
+            return UIError(_("-privatebroadcast cannot be used with -masternode"));
+        if (!IsReachable(NET_ONION) && (onionArg == "0" || !gArgs.GetBoolArg("-listenonion", DEFAULT_LISTEN_ONION)))
+            return UIError(_("-privatebroadcast requires Tor"));
+        if (gArgs.GetArg("-maxshieldcachesize", DEFAULT_MAX_SHIELD_CACHE_SIZE) > 0)
+            return UIError(_("-privatebroadcast requires -maxshieldcachesize=0"));
     }
 
     // see Step 2: parameter interactions for more information about these

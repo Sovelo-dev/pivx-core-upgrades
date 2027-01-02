@@ -223,3 +223,39 @@ for normal IPv4/IPv6 communication, use:
   Otherwise it is trivial to link them, which may reduce privacy. Onion
   services created automatically (as in section 2) always have only one port
   open.
+
+## Private broadcast of raw transactions
+
+Enable the experimental option `-privatebroadcast` to send a signed payment
+with `sendrawtransaction` through three separate Tor connections. It is off
+by default. Use your own Tor proxy with `-onion` or `-proxy`. The proxy
+operator can see both your address and the payment. Your internet provider
+can see that you use Tor. Leave `-maxshieldcachesize=0` so checking the
+payment does not prime the proof cache. You cannot combine this option with
+`-connect` or `-masternode`. In `pivx.conf` write `privatebroadcast=1`. A word
+such as `true` counts as 0 there and leaves the option off.
+
+Each chosen masternode sees the payment, its timing and how you sent it.
+The node also tells it the time, rounded to ten seconds, so keep the clock of
+the computer right.
+Public inputs and amounts stay public. The connection reveals neither your
+IP address nor your onion address to the masternode. Your peers only hear
+about the payment from you once it returns through the network. If Tor or
+enough onion masternodes are unavailable, the command fails. It never falls
+back to a direct announcement.
+
+Wallet send commands, the desktop wallet and `protx` still announce to
+peers. While the option is on, the wallet announces again only payments
+from its send commands and the desktop wallet.
+
+Allow about five minutes, in rare cases a little more. The local check
+does not look at whether the mempool is full. A masternode can acknowledge
+receipt without accepting the payment. Look for
+the transaction ID in `getrawmempool` to see when it comes back. Until then,
+the wallet may still show the spent coins as available. Trying to spend a
+new output will give `Missing inputs`.
+
+Keep the option on until the payment is in a block. The node keeps no list
+for retries. If you stop the node or the payment has not returned after ten
+minutes, send the same hex again. Each call draws masternodes afresh.
+The same payment cannot count twice.

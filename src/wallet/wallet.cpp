@@ -2095,6 +2095,7 @@ void CWallet::ResendWalletTransactions(CConnman* connman)
         std::multimap<unsigned int, CWalletTx*> mapSorted;
         for (std::pair<const uint256, CWalletTx> & item : mapWallet) {
             CWalletTx& wtx = item.second;
+            if (!wtx.fFromMe && gArgs.GetBoolArg("-privatebroadcast", DEFAULT_PRIVATE_BROADCAST)) continue;
             // Don't rebroadcast until it's had plenty of time that
             // it should have gotten in already by now.
             if (nTimeBestReceived - (int64_t)wtx.nTimeReceived > 5 * 60) {

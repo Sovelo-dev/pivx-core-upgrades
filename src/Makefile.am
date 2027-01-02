@@ -254,6 +254,7 @@ BITCOIN_CORE_H = \
   miner.h \
   moneysupply.h \
   net.h \
+  privatebroadcast.h \
   net_processing.h \
   netaddress.h \
   netbase.h \
@@ -410,6 +411,7 @@ libbitcoin_server_a_SOURCES = \
   miner.cpp \
   net.cpp \
   net_processing.cpp \
+  privatebroadcast.cpp \
   noui.cpp \
   policy/fees.cpp \
   policy/policy.cpp \

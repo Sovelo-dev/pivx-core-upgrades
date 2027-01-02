@@ -172,6 +172,9 @@ public:
         int onion{0};
     };
 
+    // Unique non-local onion services eligible for private broadcast.
+    std::vector<CService> GetTorAddresses() const;
+
     // Return an overall status of the MNs list
     CMasternodeMan::MNsInfo getMNsInfo() const;
 

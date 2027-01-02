@@ -11,6 +11,7 @@
 #include "keystore.h"
 #include "llmq/quorums_chainlocks.h"
 #include "net.h"
+#include "privatebroadcast.h"
 #include "policy/policy.h"
 #include "primitives/transaction.h"
 #include "rpc/server.h"
@@ -803,7 +804,7 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
     return result;
 }
 
-void TryATMP(const CMutableTransaction& mtx, bool fOverrideFees)
+static void CheckRawTransaction(const CMutableTransaction& mtx, bool fOverrideFees, bool test_accept)
 {
     const uint256& hashTx = mtx.GetHash();
     std::promise<void> promise;
@@ -821,7 +822,7 @@ void TryATMP(const CMutableTransaction& mtx, bool fOverrideFees)
         if (!fHaveMempool && !fHaveChain) {
             CValidationState state;
             bool fMissingInputs;
-            if (!AcceptToMemoryPool(mempool, state, MakeTransactionRef(std::move(mtx)), fLimitFree, &fMissingInputs, false, !fOverrideFees)) {
+            if (!AcceptToMemoryPool(mempool, state, MakeTransactionRef(std::move(mtx)), fLimitFree, &fMissingInputs, false, !fOverrideFees, false, test_accept)) {
                 if (state.IsInvalid()) {
                     throw JSONRPCError(RPC_TRANSACTION_REJECTED, strprintf("%s: %s", state.GetRejectReason(), state.GetDebugMessage()));
                 } else {
@@ -831,6 +832,7 @@ void TryATMP(const CMutableTransaction& mtx, bool fOverrideFees)
                     throw JSONRPCError(RPC_TRANSACTION_ERROR, strprintf("%s: %s", state.GetRejectReason(), state.GetDebugMessage()));
                 }
             } else {
+                if (test_accept) return;
                 // If wallet is enabled, ensure that the wallet has been made aware
                 // of the new transaction prior to returning. This prevents a race
                 // where a user might call sendrawtransaction with a transaction
@@ -852,6 +854,11 @@ void TryATMP(const CMutableTransaction& mtx, bool fOverrideFees)
     promise.get_future().wait();
 }
 
+void TryATMP(const CMutableTransaction& mtx, bool fOverrideFees)
+{
+    CheckRawTransaction(mtx, fOverrideFees, false);
+}
+
 void RelayTx(const uint256& hashTx)
 {
     if(!g_connman)
@@ -870,7 +877,7 @@ UniValue sendrawtransaction(const JSONRPCRequest& request)
         throw std::runtime_error(
             "sendrawtransaction \"hexstring\" ( allowhighfees )\n"
             "\nSubmits raw transaction (serialized, hex-encoded) to local node and network.\n"
-            "\nAlso see createrawtransaction and signrawtransaction calls.\n"
+            "\nAlso see createrawtransaction and signrawtransaction calls.\n\n-privatebroadcast (default off) " + PrivateBroadcastHelp() + "\n"
 
             "\nArguments:\n"
             "1. \"hexstring\"    (string, required) The hex string of the raw transaction)\n"
@@ -897,6 +904,18 @@ UniValue sendrawtransaction(const JSONRPCRequest& request)
     bool fOverrideFees = false;
     if (request.params.size() > 1)
         fOverrideFees = request.params[1].get_bool();
+
+    if (gArgs.GetBoolArg("-privatebroadcast", DEFAULT_PRIVATE_BROADCAST)) {
+        static Mutex broadcast_mutex;
+        TRY_LOCK(broadcast_mutex, lock);
+        if (!lock) throw JSONRPCError(RPC_MISC_ERROR, "Nothing was sent: another private broadcast is running");
+        CheckRawTransaction(mtx, fOverrideFees, true);
+        const auto result = BroadcastThroughTor(MakeTransactionRef(mtx));
+        if (!result.told) throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Nothing was sent: " + result.error);
+        if (!result.confirmed && !mempool.exists(hashTx))
+            throw JSONRPCError(RPC_TRANSACTION_ERROR, "No receipt confirmed. The transaction may be on its way.");
+        return hashTx.GetHex();
+    }
 
     TryATMP(mtx, fOverrideFees);
     RelayTx(hashTx);

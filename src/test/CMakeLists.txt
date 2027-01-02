@@ -162,6 +162,8 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/net_blockrelay_peer_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/net_blockrelay_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/net_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/privatebroadcast_review_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/privatebroadcast_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/netbase_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/netfulfilledman_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/net_quorums_tests.cpp

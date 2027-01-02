@@ -197,6 +197,8 @@ TIERTWO_SCRIPTS = [
     'tiertwo_chainlocks.py',                    # ~ ??? sec
     'tiertwo_mn_ipv6.py',
     'tiertwo_mn_onion.py',
+    'p2p_private_broadcast.py',
+    'p2p_private_broadcast_review.py',
     'tiertwo_quorum_block_relay_review.py',
     'tiertwo_deterministicmns.py',              # ~ 366 sec
     'tiertwo_governance_reorg.py',              # ~ 361 sec

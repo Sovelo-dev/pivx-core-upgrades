@@ -91,6 +91,7 @@ inline bool IsBlockRelayType(int type)
 static const int MAX_ADDNODE_CONNECTIONS = 16;
 /** Eviction protection time for incoming connections  */
 static const int INBOUND_EVICTION_PROTECTION_TIME = 1;
+static constexpr bool DEFAULT_PRIVATE_BROADCAST = false;
 /** -listen default */
 static const bool DEFAULT_LISTEN = true;
 /** The maximum number of entries in mapAskFor */

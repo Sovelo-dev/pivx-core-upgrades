@@ -385,6 +385,28 @@ static void CountNetwork(const CService& addr, int& ipv4, int& ipv6, int& onion)
     }
 }
 
+std::vector<CService> CMasternodeMan::GetTorAddresses() const
+{
+    std::set<CService> addresses;
+    auto add = [&](const CService& addr) {
+        if (addr.IsTor() && !IsLocal(addr)) addresses.insert(addr);
+    };
+    const int minimum = ActiveProtocol();
+    {
+        LOCK(cs);
+        for (const auto& item : mapMasternodes) {
+            const auto& mn = item.second;
+            if (mn->IsEnabled() && mn->protocolVersion >= minimum) add(mn->addr);
+        }
+    }
+    if (deterministicMNManager->IsDIP3Enforced()) {
+        deterministicMNManager->GetListAtChainTip().ForEachMN(true, [&](const CDeterministicMNCPtr& mn) {
+            add(mn->pdmnState->addr);
+        });
+    }
+    return {addresses.begin(), addresses.end()};
+}
+
 CMasternodeMan::MNsInfo CMasternodeMan::getMNsInfo() const
 {
     MNsInfo info;
