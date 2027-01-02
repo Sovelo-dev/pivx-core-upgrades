@@ -326,15 +326,11 @@ void CChainLocksHandler::EnforceBestChainLock()
         // For each of these blocks, check if there are children that are NOT part of the chain referenced by clsig
         // and invalidate each of them.
         while (pindex && !chainActive.Contains(pindex)) {
-            // Invalidate all blocks that have the same prevBlockHash but are not equal to blockHash
-            auto itp = mapPrevBlockIndex.equal_range(pindex->pprev->GetBlockHash());
-            for (auto jt = itp.first; jt != itp.second; ++jt) {
-                if (jt->second == pindex) {
-                    continue;
-                }
+            // Invalidation moves disconnected blocks into the side index, so use a snapshot.
+            for (CBlockIndex* block : GetCompetingBlocks(pindex)) {
                 LogPrintf("CChainLocksHandler::%s -- CLSIG (%s) invalidates block %s\n",
-                    __func__, clsig.ToString(), jt->second->GetBlockHash().ToString());
-                DoInvalidateBlock(jt->second, false);
+                    __func__, clsig.ToString(), block->GetBlockHash().ToString());
+                DoInvalidateBlock(block, false);
             }
 
             pindex = pindex->pprev;

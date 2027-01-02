@@ -201,6 +201,7 @@ TIERTWO_SCRIPTS = [
     'tiertwo_mn_compatibility.py',              # ~ 413 sec
     'tiertwo_signing_session.py',               # ~ 390 sec
     'tiertwo_chainlocks.py',                    # ~ ??? sec
+    'tiertwo_sideblocks_review.py',
     'tiertwo_mn_ipv6.py',
     'tiertwo_mn_onion.py',
     'p2p_private_broadcast.py',

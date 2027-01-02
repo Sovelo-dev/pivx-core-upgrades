@@ -192,6 +192,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/scriptnum_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/script_P2CS_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/serialize_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/sideblocks_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sighash_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sighash_v4_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sigopcount_tests.cpp

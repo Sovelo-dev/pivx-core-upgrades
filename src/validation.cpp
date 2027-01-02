@@ -1870,6 +1870,57 @@ void FlushStateToDisk()
     FlushStateToDisk(state, FLUSH_STATE_ALWAYS);
 }
 
+static void FillSideBlocks() EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    mapPrevBlockIndex.clear();
+    for (const auto& entry : mapBlockIndex) {
+        CBlockIndex* block = entry.second;
+        if (block->pprev && !chainActive.Contains(block)) {
+            mapPrevBlockIndex.emplace(block->pprev->GetBlockHash(), block);
+        }
+    }
+}
+
+static PrevBlockMap::iterator FindSideBlock(const CBlockIndex* block) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    if (block->pprev) {
+        auto range = mapPrevBlockIndex.equal_range(block->pprev->GetBlockHash());
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it->second == block) return it;
+        }
+    }
+    return mapPrevBlockIndex.end();
+}
+
+static void AddSideBlock(CBlockIndex* block) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    if (block->pprev && FindSideBlock(block) == mapPrevBlockIndex.end()) {
+        mapPrevBlockIndex.emplace(block->pprev->GetBlockHash(), block);
+    }
+}
+
+static void RemoveSideBlock(const CBlockIndex* block) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    auto it = FindSideBlock(block);
+    if (it != mapPrevBlockIndex.end()) mapPrevBlockIndex.erase(it);
+}
+
+std::vector<CBlockIndex*> GetCompetingBlocks(const CBlockIndex* pindex)
+{
+    AssertLockHeld(cs_main);
+    std::vector<CBlockIndex*> blocks;
+    if (!pindex->pprev) return blocks;
+
+    CBlockIndex* active = chainActive.Next(pindex->pprev);
+    if (active && active != pindex) blocks.push_back(active);
+
+    auto range = mapPrevBlockIndex.equal_range(pindex->pprev->GetBlockHash());
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it->second != pindex) blocks.push_back(it->second);
+    }
+    return blocks;
+}
+
 /** Update chainActive and related internal data structures. */
 void static UpdateTip(CBlockIndex* pindexNew)
 {
@@ -1979,6 +2030,7 @@ bool static DisconnectTip(CValidationState& state, const CChainParams& chainpara
     }
     // Update chainActive and related variables.
     UpdateTip(pindexDelete->pprev);
+    AddSideBlock(pindexDelete);
     // Let wallets know transactions went from 1-confirmed to
     // 0-confirmed or conflicted:
     GetMainSignals().BlockDisconnected(pblock, pindexDelete->GetBlockHash(), pindexDelete->nHeight, pindexDelete->GetBlockTime());
@@ -2109,6 +2161,12 @@ bool static ConnectTip(CValidationState& state, CBlockIndex* pindexNew, const st
     disconnectpool.removeForBlock(blockConnecting.vtx);
     // Update chainActive & related variables.
     UpdateTip(pindexNew);
+    if (pindexNew->pprev) {
+        RemoveSideBlock(pindexNew);
+    } else {
+        // With -reindex-chainstate the full block index is already loaded at genesis.
+        FillSideBlocks();
+    }
     // Update TierTwo managers
     mnodeman.SetBestHeight(pindexNew->nHeight);
     g_budgetman.SetBestHeight(pindexNew->nHeight);
@@ -3569,10 +3627,6 @@ bool static LoadBlockIndexDB(std::string& strError) EXCLUSIVE_LOCKS_REQUIRED(cs_
     for (const std::pair<const uint256, CBlockIndex*>& item : mapBlockIndex) {
         CBlockIndex* pindex = item.second;
         vSortedByHeight.emplace_back(pindex->nHeight, pindex);
-        // build mapPrevBlockIndex
-        if (pindex->pprev) {
-            mapPrevBlockIndex.emplace(pindex->pprev->GetBlockHash(), pindex);
-        }
     }
     std::sort(vSortedByHeight.begin(), vSortedByHeight.end());
     for (const std::pair<int, CBlockIndex*>& item : vSortedByHeight) {
@@ -3688,6 +3742,7 @@ bool LoadChainTip(const CChainParams& chainparams)
         return false;
     }
     chainActive.SetTip(pindex);
+    FillSideBlocks();
 
     PruneBlockIndexCandidates();
 
@@ -3911,6 +3966,7 @@ void UnloadBlockIndex()
     LOCK(cs_main);
     setBlockIndexCandidates.clear();
     chainActive.SetTip(nullptr);
+    mapPrevBlockIndex.clear();
     pindexBestInvalid = nullptr;
     pindexBestHeader = nullptr;
     mempool.clear();
@@ -4116,10 +4172,16 @@ void static CheckBlockIndex()
     }
 
     // Build forward-pointing map of the entire block tree.
+    size_t sideBlocks = 0;
     std::multimap<CBlockIndex*, CBlockIndex*> forward;
     for (auto& entry : mapBlockIndex) {
         forward.emplace(entry.second->pprev, entry.second);
+        if (entry.second->pprev && !chainActive.Contains(entry.second)) {
+            assert(FindSideBlock(entry.second) != mapPrevBlockIndex.end());
+            ++sideBlocks;
+        }
     }
+    assert(mapPrevBlockIndex.size() == sideBlocks);
 
     assert(forward.size() == mapBlockIndex.size());
 

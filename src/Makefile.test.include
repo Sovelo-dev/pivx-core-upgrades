@@ -175,6 +175,7 @@ BITCOIN_TESTS =\
   test/script_standard_tests.cpp \
   test/scriptnum_tests.cpp \
   test/serialize_tests.cpp \
+  test/sideblocks_tests.cpp \
   test/sighash_tests.cpp \
   test/sighash_v4_tests.cpp \
   test/script_P2CS_tests.cpp \
