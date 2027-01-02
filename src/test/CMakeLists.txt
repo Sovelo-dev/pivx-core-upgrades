@@ -197,6 +197,7 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/sighash_v4_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sigopcount_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/skiplist_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/sync_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/sync_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/streams_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/timedata_tests.cpp

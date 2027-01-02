@@ -67,7 +67,7 @@ private:
     bool fTry;
     std::string mutexName;
     std::string sourceFile;
-    const std::string& m_thread_name;
+    std::string m_thread_name;
     int sourceLine;
 };
 
@@ -95,34 +95,36 @@ LockData& GetLockData() {
 
 static thread_local LockStack g_lockstack;
 
-static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch, const LockStack& s1, const LockStack& s2)
+static std::string DescribeLockOrder(const LockStack& stack, void* first, void* second)
 {
-    LogPrintf("POTENTIAL DEADLOCK DETECTED\n");
-    LogPrintf("Previous lock order was:\n");
-    for (const std::pair<void*, CLockLocation> & i : s2) {
-        if (i.first == mismatch.first) {
-            LogPrintf(" (1)"); /* Continued */
-        }
-        if (i.first == mismatch.second) {
-            LogPrintf(" (2)"); /* Continued */
-        }
-        LogPrintf(" %s\n", i.second.ToString());
+    std::string result;
+    for (const auto& entry : stack) {
+        if (entry.first == first) result += " (1)";
+        if (entry.first == second) result += " (2)";
+        result += " " + entry.second.ToString() + "\n";
     }
-    LogPrintf("Current lock order is:\n");
-    for (const std::pair<void*, CLockLocation> & i : s1) {
-        if (i.first == mismatch.first) {
-            LogPrintf(" (1)"); /* Continued */
-        }
-        if (i.first == mismatch.second) {
-            LogPrintf(" (2)"); /* Continued */
-        }
-        LogPrintf(" %s\n", i.second.ToString());
-    }
-    if (g_debug_lockorder_abort) {
-        tfm::format(std::cerr, "Assertion failed: detected inconsistent lock order at %s:%i, details in debug log.\n", __FILE__, __LINE__);
-        abort();
-    }
-    throw std::logic_error("potential deadlock detected");
+    return result;
+}
+
+[[noreturn]] static void potential_deadlock_detected(const LockStack& previous, const LockStack& current,
+                                                    const CLockLocation& held)
+{
+    const auto& requested = current.back();
+    void* first = requested.first;
+    void* second = previous.back().first;
+    const std::string message = strprintf("potential deadlock detected: %s -> %s -> %s",
+                                         requested.second.Name(), held.Name(), requested.second.Name());
+    const std::string report = strprintf(
+        "POTENTIAL DEADLOCK DETECTED\n"
+        "Previous lock order was:\n%s"
+        "Current lock order is:\n%s"
+        "Last lock requested: %s\n",
+        DescribeLockOrder(previous, first, second), DescribeLockOrder(current, first, second),
+        requested.second.ToString());
+    LogPrintf("%s", report);
+    std::cerr << report;
+    if (g_debug_lockorder_abort) abort();
+    throw std::logic_error(message);
 }
 
 static void push_lock(void* c, const CLockLocation& locklocation)
@@ -130,21 +132,25 @@ static void push_lock(void* c, const CLockLocation& locklocation)
     LockData& lockdata = GetLockData();
     std::lock_guard<std::mutex> lock(lockdata.dd_mutex);
 
+    // Check every pair before recording any of them. A rejected request
+    // must leave both the thread stack and the shared history unchanged.
+    for (const auto& held : g_lockstack) {
+        if (held.first == c) break;
+        const auto previous = lockdata.lockorders.find({c, held.first});
+        if (previous != lockdata.lockorders.end()) {
+            LockStack current = g_lockstack;
+            current.emplace_back(c, locklocation);
+            potential_deadlock_detected(previous->second, current, held.second);
+        }
+    }
+
     g_lockstack.emplace_back(c, locklocation);
-
-    for (const std::pair<void*, CLockLocation>& i : g_lockstack) {
-        if (i.first == c)
-            break;
-
-        std::pair<void*, void*> p1 = std::make_pair(i.first, c);
-        if (lockdata.lockorders.count(p1))
-            continue;
-        lockdata.lockorders.emplace(p1, g_lockstack);
-
-        std::pair<void*, void*> p2 = std::make_pair(c, i.first);
-        lockdata.invlockorders.insert(p2);
-        if (lockdata.lockorders.count(p2))
-            potential_deadlock_detected(p1, lockdata.lockorders[p2], lockdata.lockorders[p1]);
+    for (const auto& held : g_lockstack) {
+        if (held.first == c) break;
+        const auto order = std::make_pair(held.first, c);
+        if (lockdata.lockorders.count(order)) continue;
+        lockdata.lockorders.emplace(order, g_lockstack);
+        lockdata.invlockorders.emplace(c, held.first);
     }
 }
 
@@ -155,7 +161,9 @@ static void pop_lock()
 
 void EnterCritical(const char* pszName, const char* pszFile, int nLine, void* cs, bool fTry)
 {
-    push_lock(cs, CLockLocation(pszName, pszFile, nLine, fTry, util::ThreadGetInternalName()));
+    const auto& name = util::ThreadGetInternalName();
+    static thread_local const std::string id = strprintf("%s", std::this_thread::get_id());
+    push_lock(cs, CLockLocation(pszName, pszFile, nLine, fTry, name.empty() ? id : name));
 }
 
 void CheckLastCritical(void* cs, std::string& lockname, const char* guardname, const char* file, int line)
