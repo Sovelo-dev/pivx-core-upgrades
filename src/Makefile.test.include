@@ -104,6 +104,8 @@ BITCOIN_TESTS =\
   test/base58_tests.cpp \
   test/base64_tests.cpp \
   test/bech32_tests.cpp \
+  test/unifiedaddress_review_tests.cpp \
+  test/unifiedaddress_tests.cpp \
   test/bip32_tests.cpp \
   test/blockfilter_review_tests.cpp \
   test/blockfilter_tests.cpp \

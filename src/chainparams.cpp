@@ -366,6 +366,8 @@ public:
 
         // Sapling
         bech32HRPs[SAPLING_PAYMENT_ADDRESS]      = "ps";
+        bech32HRPs[UNIFIED_SHIELD_ADDRESS]       = "psu";
+        bech32HRPs[UNIFIED_TRANSPARENT_ADDRESS]  = "ptu";
         bech32HRPs[SAPLING_FULL_VIEWING_KEY]     = "pviews";
         bech32HRPs[SAPLING_INCOMING_VIEWING_KEY] = "pivks";
         bech32HRPs[SAPLING_EXTENDED_SPEND_KEY]   = "p-secret-spending-key-main";
@@ -513,6 +515,8 @@ public:
 
         // Sapling
         bech32HRPs[SAPLING_PAYMENT_ADDRESS]      = "ptestsapling";
+        bech32HRPs[UNIFIED_SHIELD_ADDRESS]       = "psutest";
+        bech32HRPs[UNIFIED_TRANSPARENT_ADDRESS]  = "ptutest";
         bech32HRPs[SAPLING_FULL_VIEWING_KEY]     = "pviewtestsapling";
         bech32HRPs[SAPLING_INCOMING_VIEWING_KEY] = "pivktestsapling";
         bech32HRPs[SAPLING_EXTENDED_SPEND_KEY]   = "p-secret-spending-key-test";
@@ -661,6 +665,8 @@ public:
 
         // Sapling
         bech32HRPs[SAPLING_PAYMENT_ADDRESS]      = "ptestsapling";
+        bech32HRPs[UNIFIED_SHIELD_ADDRESS]       = "psuregtest";
+        bech32HRPs[UNIFIED_TRANSPARENT_ADDRESS]  = "pturegtest";
         bech32HRPs[SAPLING_FULL_VIEWING_KEY]     = "pviewtestsapling";
         bech32HRPs[SAPLING_INCOMING_VIEWING_KEY] = "pivktestsapling";
         bech32HRPs[SAPLING_EXTENDED_SPEND_KEY]   = "p-secret-spending-key-test";

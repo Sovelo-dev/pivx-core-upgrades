@@ -66,6 +66,9 @@ public:
         BLS_SECRET_KEY,
         BLS_PUBLIC_KEY,
 
+        UNIFIED_SHIELD_ADDRESS,
+        UNIFIED_TRANSPARENT_ADDRESS,
+
         MAX_BECH32_TYPES
     };
 

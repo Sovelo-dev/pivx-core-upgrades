@@ -124,6 +124,7 @@ LIBSAPLING_H = \
   sapling/sapling.h \
   bech32.h \
   sapling/key_io_sapling.h \
+  unifiedaddress.h \
   sapling/sapling_core_write.h \
   sapling/sapling_util.h \
   sapling/prf.h \
@@ -647,6 +648,7 @@ libsapling_a_SOURCES = \
   bech32.cpp \
   sapling/sapling_util.cpp \
   sapling/key_io_sapling.cpp \
+  unifiedaddress.cpp \
   sapling/sapling_core_write.cpp \
   sapling/prf.cpp \
   sapling/noteencryption.cpp \

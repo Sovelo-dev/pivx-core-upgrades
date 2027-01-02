@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "bech32.h"
+#include "sapling/key_io_sapling.h"
 #include "test/test_pivx.h"
 
 #include <boost/test/unit_test.hpp>
@@ -35,6 +36,7 @@ BOOST_AUTO_TEST_CASE(bip173_testvectors_valid)
         "?1ezyfcl",
     };
     for (const std::string& str : CASES) {
+        BOOST_CHECK(bech32::Decode(str, bech32::Encoding::BECH32M).first.empty());
         auto ret = bech32::Decode(str);
         BOOST_CHECK(!ret.first.empty());
         std::string recode = bech32::Encode(ret.first, ret.second);
@@ -72,6 +74,7 @@ BOOST_AUTO_TEST_CASE(bech32_deterministic_valid)
         if (i < 32) {
             // Valid input
             BOOST_CHECK(!encoded.empty());
+            BOOST_CHECK(bech32::Decode(encoded, bech32::Encoding::BECH32M).first.empty());
             auto ret = bech32::Decode(encoded);
             BOOST_CHECK(ret.first == "a");
             BOOST_CHECK(ret.second == input);
@@ -87,6 +90,7 @@ BOOST_AUTO_TEST_CASE(bech32_deterministic_valid)
         if (i < 32) {
             // Valid input
             BOOST_CHECK(!encoded.empty());
+            BOOST_CHECK(bech32::Decode(encoded, bech32::Encoding::BECH32M).first.empty());
             auto ret = bech32::Decode(encoded);
             BOOST_CHECK(ret.first == "a");
             BOOST_CHECK(ret.second == input);
@@ -95,6 +99,38 @@ BOOST_AUTO_TEST_CASE(bech32_deterministic_valid)
             BOOST_CHECK(encoded.empty());
         }
     }
+}
+
+// BIP 350 examples from Bitcoin Core 22.0 (MIT). PIVX allows 1023 characters.
+BOOST_AUTO_TEST_CASE(bech32m)
+{
+    constexpr auto m = bech32::Encoding::BECH32M;
+    const std::string valid[] = {
+        "A1LQFN3A",
+        "a1lqfn3a",
+        "an83characterlonghumanreadablepartthatcontainsthetheexcludedcharactersbioandnumber11sg7hg6",
+        "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
+        "11llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllludsr8",
+        "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
+        "?1v759aa",
+        "an84characterslonghumanreadablepartthatcontainsthetheexcludedcharactersbioandnumber11d6pts4",
+    };
+    for (const auto& str : valid) {
+        const auto decoded = bech32::Decode(str, m);
+        BOOST_REQUIRE(!decoded.first.empty());
+        BOOST_CHECK(CaseInsensitiveEqual(str, bech32::Encode(decoded.first, decoded.second, m)));
+        BOOST_CHECK(bech32::Decode(str).first.empty());
+    }
+    const std::string invalid[] = {
+        " 1xj0phk", "\x7f""1g6xzxy", "\x80""1vctc34", "qyrz8wqd2c9m", "1qyrz8wqd2c9m", "y1b0jsk6g", "lt1igcx5c0", "in1muywd", "mm1crxm3i", "au1s5cgom", "M1VUXWEZ", "16plkw9", "1p2gdwpf"
+    };
+    for (const auto& str : invalid) BOOST_CHECK(bech32::Decode(str, m).first.empty());
+
+    const std::string ps = "ps1ra969yfhvhp73rw5ak2xvtcm9fkuqsnmad7qln79mphhdrst3lwu9vvv03yuyqlh42p42st47qd";
+    BOOST_REQUIRE(IsValidPaymentAddress(KeyIO::DecodePaymentAddress(ps)));
+    const auto decoded = bech32::Decode(ps);
+    const auto changed = bech32::Encode(decoded.first, decoded.second, m);
+    BOOST_CHECK(!IsValidPaymentAddress(KeyIO::DecodePaymentAddress(changed)));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
