@@ -136,6 +136,8 @@ set(BITCOIN_TESTS
         ${CMAKE_CURRENT_SOURCE_DIR}/checkblock_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Checkpoints_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/coins_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/coins_memory_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/coins_memory_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/compactblocks_limit_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/compactblocks_review_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/compactmempool_review_tests.cpp
