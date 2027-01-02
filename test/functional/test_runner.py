@@ -153,6 +153,8 @@ BASE_SCRIPTS= [
     'mempool_spend_coinbase.py',                # ~ 50 sec
     'rpc_signrawtransaction.py',                # ~ 50 sec
     'rpc_decodescript.py',                      # ~ 50 sec
+    'rpc_txoutproof.py',
+    'rpc_txoutproof_review.py',
     'rpc_blockchain.py',                        # ~ 50 sec
     'rpc_treestate.py',
     'rpc_compactblocks.py',
@@ -281,6 +283,7 @@ LEGACY_SKIP_TESTS = [
     'p2p_disconnect_ban.py',
     'p2p_time_offset.py',
     'rpc_bip38.py',
+    'rpc_txoutproof.py',
     'rpc_blockchain.py',
     'rpc_treestate.py',
     'rpc_compactblocks.py',

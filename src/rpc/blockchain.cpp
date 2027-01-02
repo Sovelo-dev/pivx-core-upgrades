@@ -19,6 +19,7 @@
 #include "key_io.h"
 #include "llmq/quorums_chainlocks.h"
 #include "masternodeman.h"
+#include "merkleblock.h"
 #include "policy/feerate.h"
 #include "policy/policy.h"
 #include "rpc/server.h"
@@ -1416,6 +1417,131 @@ UniValue gettxout(const JSONRPCRequest& request)
     return ret;
 }
 
+static const std::string PROOF_HELP =
+    "\nThe proof contains the block header and hashes on the path from each payment to the header.\n"
+    "It contains no payment data, amount or receiver. Compare the IDs from verifytxoutproof with\n"
+    "the payment you expect. A proof for another payment can also be valid.\n"
+    "The proof alone cannot show that the block is in the chain. verifytxoutproof checks this\n"
+    "node's active chain. Without a node, get the block hash from a trusted source.\n"
+    "A block can be replaced. Wait for confirmations or for chainlock to be true.\n";
+
+static UniValue gettxoutproof(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "gettxoutproof [\"txid\",...] ( \"blockhash\" )\n"
+            "\nProve that transactions appear in one active block.\n"
+            "\nArguments:\n"
+            "1. txids        (array of strings, required) Distinct transaction IDs.\n"
+            "2. blockhash    (string, optional) Block to search. If omitted, the first ID must\n"
+            "                be indexed or have an unspent output.\n"
+            "\nResult:\n"
+            "\"proof\"         (string) Hex-encoded Merkle proof.\n" + PROOF_HELP);
+
+    const auto& ids = request.params[0].get_array();
+    if (ids.empty())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Parameter 'txids' cannot be empty");
+
+    std::set<uint256> txids;
+    uint256 first;
+    for (const auto& id : ids.getValues()) {
+        const uint256 txid = ParseHashV(id, "txid");
+        if (txids.empty()) first = txid;
+        if (!txids.insert(txid).second)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, duplicated txid: " + txid.GetHex());
+    }
+
+    CBlock block;
+    {
+        LOCK(cs_main);
+        const CBlockIndex* index;
+        if (!request.params[1].isNull()) {
+            index = LookupBlockIndex(ParseHashV(request.params[1], "blockhash"));
+            if (!index)
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
+        } else {
+            CTransactionRef tx;
+            uint256 hashBlock;
+            if (!GetTransaction(first, tx, hashBlock, true) || hashBlock.IsNull())
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Transaction not yet in block");
+            index = LookupBlockIndex(hashBlock);
+            if (!index)
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Transaction index corrupt");
+        }
+        if (!chainActive.Contains(index))
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block is not in the active chain");
+        if (!ReadBlockFromDisk(block, index) || block.vtx.empty() || block.vtx.size() != index->nTx)
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block from disk");
+    }
+
+    CMerkleBlock proof(block, txids);
+    std::vector<uint256> matches;
+    if (proof.txn.ExtractMatches(matches) != proof.header.hashMerkleRoot)
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block from disk");
+    if (matches.size() != txids.size())
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Not all transactions found in specified or retrieved block");
+
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << proof;
+    return HexStr(stream);
+}
+
+static UniValue verifytxoutproof(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "verifytxoutproof \"proof\" ( verbose )\n"
+            "\nCheck a Merkle proof against the active chain.\n"
+            "\nArguments:\n"
+            "1. proof      (string, required) Hex result of gettxoutproof.\n"
+            "2. verbose    (boolean, optional, default=false) Include block details.\n"
+            "\nResult:\n"
+            "[\"txid\",...]   Transaction IDs in block order, or [] for an invalid tree.\n"
+            "With verbose=true, returns an object with txids, blockhash, height, confirmations,\n"
+            "time (Unix seconds) and chainlock, or an error if no IDs match.\n" + PROOF_HELP);
+
+    const bool verbose = !request.params[1].isNull() && request.params[1].get_bool();
+    CDataStream stream(ParseHexV(request.params[0], "proof"), SER_NETWORK, PROTOCOL_VERSION);
+    CMerkleBlock proof;
+    try {
+        stream >> proof;
+    } catch (const std::exception&) {
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Proof decode failed");
+    }
+    if (!stream.empty())
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Proof decode failed");
+
+    const auto invalid = [verbose]() {
+        if (verbose) throw JSONRPCError(RPC_VERIFY_ERROR, "Invalid proof");
+        return UniValue(UniValue::VARR);
+    };
+    std::vector<uint256> matches;
+    const uint256 root = proof.txn.ExtractMatches(matches);
+    if (root.IsNull() || root != proof.header.hashMerkleRoot)
+        return invalid();
+
+    const uint256 hash = proof.header.GetHash();
+    LOCK(cs_main);
+    const CBlockIndex* index = LookupBlockIndex(hash);
+    if (!index || !chainActive.Contains(index) || !index->nTx)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found in chain");
+    if (index->nTx != proof.txn.GetNumTransactions() || matches.empty())
+        return invalid();
+
+    UniValue ids(UniValue::VARR);
+    for (const auto& id : matches) ids.push_back(id.GetHex());
+    if (!verbose) return ids;
+
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("txids", ids);
+    result.pushKV("blockhash", hash.GetHex());
+    result.pushKV("height", index->nHeight);
+    result.pushKV("confirmations", chainActive.Height() - index->nHeight + 1);
+    result.pushKV("time", index->GetBlockTime());
+    result.pushKV("chainlock", llmq::chainLocksHandler->HasChainLock(index->nHeight, hash));
+    return result;
+}
+
 UniValue verifychain(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() > 1)
@@ -2208,6 +2334,8 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getsupplyinfo",          &getsupplyinfo,          true,  {"force_update"} },
     { "blockchain",         "getsupplychange",        &getsupplychange,        true,  {"blocks","end_height"} },
     { "blockchain",         "gettxout",               &gettxout,               true,  {"txid","n","include_mempool"} },
+    { "blockchain",         "gettxoutproof",          &gettxoutproof,          true,  {"txids","blockhash"} },
+    { "blockchain",         "verifytxoutproof",       &verifytxoutproof,       true,  {"proof","verbose"} },
     { "blockchain",         "gettxoutsetinfo",        &gettxoutsetinfo,        true,  {} },
     { "blockchain",         "scantxoutset",           &scantxoutset,           true,  {"action", "scanobjects"} },
     { "blockchain",         "verifychain",            &verifychain,            true,  {"nblocks"} },

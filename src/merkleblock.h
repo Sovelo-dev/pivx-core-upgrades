@@ -102,6 +102,8 @@ public:
 
     CPartialMerkleTree();
 
+    unsigned int GetNumTransactions() const { return nTransactions; }
+
     /**
      * extract the matching txid's represented by this partial merkle tree.
      * returns the merkle root, or 0 in case of failure

@@ -86,6 +86,8 @@ static const CRPCConvertParam vRPCConvertParams[] = {
     { "gettransaction", 1, "include_watchonly" },
     { "gettxout", 1, "n" },
     { "gettxout", 2, "include_mempool" },
+    { "gettxoutproof", 0, "txids" },
+    { "verifytxoutproof", 1, "verbose" },
     { "importaddress", 2, "rescan" },
     { "importaddress", 3, "p2sh" },
     { "importmulti", 0, "requests" },

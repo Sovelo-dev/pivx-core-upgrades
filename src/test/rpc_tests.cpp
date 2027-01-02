@@ -439,4 +439,15 @@ BOOST_AUTO_TEST_CASE(rpc_ban)
     BOOST_CHECK_EQUAL(adr.get_str(), "2001:4d48:ac57:400:cacf:e9ff:fe1d:9c63/128");
 }
 
+BOOST_AUTO_TEST_CASE(txoutproof_conversion)
+{
+    const auto create = RPCConvertValues("gettxoutproof", {R"(["abc"])", "123"});
+    BOOST_CHECK(create[0].isArray());
+    BOOST_CHECK_EQUAL(create[0][0].get_str(), "abc");
+    BOOST_CHECK_EQUAL(create[1].get_str(), "123");
+    const auto verify = RPCConvertValues("verifytxoutproof", {"123", "true"});
+    BOOST_CHECK_EQUAL(verify[0].get_str(), "123");
+    BOOST_CHECK(verify[1].get_bool());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

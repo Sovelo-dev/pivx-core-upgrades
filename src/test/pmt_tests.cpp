@@ -5,6 +5,7 @@
 
 #include "merkleblock.h"
 #include "serialize.h"
+#include "tinyformat.h"
 #include "streams.h"
 #include "uint256.h"
 #include "version.h"
@@ -81,6 +82,7 @@ BOOST_AUTO_TEST_CASE(pmt_test1)
             // deserialize into a tester copy
             CPartialMerkleTreeTester pmt2;
             ss >> pmt2;
+            BOOST_CHECK_EQUAL(pmt2.GetNumTransactions(), nTx);
 
             // extract merkle root and matched txids from copy
             std::vector<uint256> vMatchTxid2;
@@ -101,6 +103,37 @@ BOOST_AUTO_TEST_CASE(pmt_test1)
                 uint256 merkleRoot3 = pmt3.ExtractMatches(vMatchTxid3);
                 BOOST_CHECK(merkleRoot3 != merkleRoot1);
             }
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(pmt_odd_width)
+{
+    std::vector<uint256> ids{uint256S("1"), uint256S("2"), uint256S("3")};
+    const uint256 root = ComputeMerkleRoot(ids);
+    std::vector<uint256> matches;
+    CPartialMerkleTree odd(ids, {false, false, true});
+    BOOST_CHECK(odd.ExtractMatches(matches) == root);
+    ids.push_back(uint256S("3"));
+    BOOST_CHECK(ComputeMerkleRoot(ids) == root);
+    CPartialMerkleTree even(ids, {false, false, false, true});
+    BOOST_CHECK(even.ExtractMatches(matches).IsNull());
+}
+
+BOOST_AUTO_TEST_CASE(pmt_transaction_limit)
+{
+    std::vector<uint256> ids;
+    for (unsigned int i = 1; i <= 33334; ++i) {
+        ids.push_back(uint256S(strprintf("%x", i)));
+        if (i < 33333) continue;
+        CPartialMerkleTree tree(ids, std::vector<bool>(i, true));
+        std::vector<uint256> matches;
+        const uint256 root = tree.ExtractMatches(matches);
+        if (i == 33333) {
+            BOOST_CHECK(root == ComputeMerkleRoot(ids));
+            BOOST_CHECK(matches == ids);
+        } else {
+            BOOST_CHECK(root.IsNull());
         }
     }
 }

@@ -115,9 +115,11 @@ uint256 CPartialMerkleTree::TraverseAndExtract(int height, unsigned int pos, uns
     } else {
         // otherwise, descend into the subtrees to extract matched txids and hashes
         uint256 left = TraverseAndExtract(height - 1, pos * 2, nBitsUsed, nHashUsed, vMatch), right;
-        if (pos * 2 + 1 < CalcTreeWidth(height - 1))
+        if (pos * 2 + 1 < CalcTreeWidth(height - 1)) {
             right = TraverseAndExtract(height - 1, pos * 2 + 1, nBitsUsed, nHashUsed, vMatch);
-        else
+            // Only a missing right child may repeat the left hash.
+            if (right == left) fBad = true;
+        } else
             right = left;
         // and combine them before returning
         return Hash(BEGIN(left), END(left), BEGIN(right), END(right));
