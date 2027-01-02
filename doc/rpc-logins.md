@@ -36,11 +36,12 @@ rpcwhitelist=explorer:getblockhash,getblock,getrawtransaction,gettxout
 
 ## Server for a phone app
 
-Supply chain data and relay transactions signed by the phone.
+Supply chain data, check fees and relay transactions signed by the phone.
+Omit `sendrawtransaction` to allow checks without relay.
 
 ```ini
 rpcwhitelistdefault=0
-rpcwhitelist=phone:getblockchaininfo,getcompactblocks,getsaplingtreestate,sendrawtransaction
+rpcwhitelist=phone:getblockchaininfo,getcompactblocks,getsaplingtreestate,testmempoolaccept,sendrawtransaction
 ```
 
 ## How the lists work

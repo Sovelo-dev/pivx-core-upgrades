@@ -877,7 +877,7 @@ UniValue sendrawtransaction(const JSONRPCRequest& request)
         throw std::runtime_error(
             "sendrawtransaction \"hexstring\" ( allowhighfees )\n"
             "\nSubmits raw transaction (serialized, hex-encoded) to local node and network.\n"
-            "\nAlso see createrawtransaction and signrawtransaction calls.\n\n-privatebroadcast (default off) " + PrivateBroadcastHelp() + "\n"
+            "\nAlso see createrawtransaction, signrawtransaction and testmempoolaccept.\n\n-privatebroadcast (default off) " + PrivateBroadcastHelp() + "\n"
 
             "\nArguments:\n"
             "1. \"hexstring\"    (string, required) The hex string of the raw transaction)\n"
@@ -923,6 +923,90 @@ UniValue sendrawtransaction(const JSONRPCRequest& request)
     return hashTx.GetHex();
 }
 
+static UniValue testmempoolaccept(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "testmempoolaccept [\"hexstring\"] ( allowhighfees )\n"
+            "\nCheck a signed transaction without adding it to the mempool or sending it.\n"
+            "A yes applies only to this node, with its current settings and chain, even while\n"
+            "it is still loading blocks. Other nodes may use different limits. Someone else\n"
+            "may spend the inputs first. Inclusion in a block is never guaranteed.\n"
+            "This check ignores mempool capacity. sendrawtransaction may still report \"mempool full\".\n"
+            "Each transaction is checked alone. Spending an output of a transaction that was\n"
+            "only tested gives \"missing-inputs\". A confirmed transaction is rejected. The reason\n"
+            "depends on which outputs are still unspent.\n"
+            "\nArguments:\n"
+            "1. rawtxs          (array, required) Exactly one hex-encoded transaction\n"
+            "2. allowhighfees   (boolean, optional, default=false) Allow high fees\n"
+            "\nResult (array with one object):\n"
+            "  txid             (string) Transaction hash\n"
+            "  allowed          (boolean) Whether the transaction passed\n"
+            "  size             (number) Size in bytes, only on success\n"
+            "  fee              (number) Fee in PIV, only on success\n"
+            "  reject-reason    (string) Reason for rejection. Compare the beginning because\n"
+            "                            signature errors can append text in parentheses.\n"
+            "  reject-details   (string) Extra information on rejection, if available\n"
+            "\nExample:\n" + HelpExampleCli("testmempoolaccept", "'[\"signedhex\"]'"));
+
+    RPCTypeCheck(request.params, {UniValue::VARR, UniValue::VBOOL}, true);
+    const UniValue& rawtxs = request.params[0];
+    if (!rawtxs.isArray() || rawtxs.size() != 1)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "The list must hold exactly one raw payment");
+    RPCTypeCheckArgument(rawtxs[0], UniValue::VSTR);
+    CMutableTransaction mtx;
+    if (!DecodeHexTx(mtx, rawtxs[0].get_str()))
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed");
+    const auto tx = MakeTransactionRef(std::move(mtx));
+    const bool allowhighfees = !request.params[1].isNull() && request.params[1].get_bool();
+
+    UniValue result(UniValue::VARR);
+    UniValue entry(UniValue::VOBJ);
+    entry.pushKV("txid", tx->GetHash().GetHex());
+
+    LOCK(cs_main);
+    if (mempool.exists(tx->GetHash())) {
+        entry.pushKV("allowed", false);
+        entry.pushKV("reject-reason", "txn-already-in-mempool");
+        result.push_back(entry);
+        return result;
+    }
+
+    // The fee lookup reads inputs again after test_accept has uncached them.
+    std::vector<COutPoint> to_uncache;
+    for (const auto& input : tx->vin) {
+        if (!pcoinsTip->HaveCoinInCache(input.prevout))
+            to_uncache.push_back(input.prevout);
+    }
+
+    CValidationState state;
+    bool missing = false;
+    const bool allowed = AcceptToMemoryPool(mempool, state, tx, true, &missing, false, !allowhighfees, false, true);
+    entry.pushKV("allowed", allowed);
+    if (allowed) {
+        LOCK(mempool.cs);
+        CCoinsViewMemPool viewMempool(pcoinsTip.get(), mempool);
+        CCoinsViewCache view(&viewMempool);
+        const CAmount fee = view.GetValueIn(*tx) - tx->GetValueOut();
+        for (const auto& outpoint : to_uncache)
+            pcoinsTip->Uncache(outpoint);
+        entry.pushKV("size", static_cast<int64_t>(tx->GetTotalSize()));
+        entry.pushKV("fee", ValueFromAmount(fee));
+    } else {
+        std::string reason = state.GetRejectReason();
+        if (reason.empty()) {
+            if (!missing)
+                throw JSONRPCError(RPC_TRANSACTION_ERROR, "Transaction check failed");
+            reason = "missing-inputs";
+        }
+        entry.pushKV("reject-reason", reason);
+        if (!state.GetDebugMessage().empty())
+            entry.pushKV("reject-details", state.GetDebugMessage());
+    }
+    result.push_back(entry);
+    return result;
+}
+
 // clang-format off
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         okSafe argNames
@@ -932,6 +1016,7 @@ static const CRPCCommand commands[] =
     { "rawtransactions",    "decodescript",           &decodescript,           true,  {"hexstring"} },
     { "rawtransactions",    "getrawtransaction",      &getrawtransaction,      true,  {"txid","verbose","blockhash"} },
     { "rawtransactions",    "sendrawtransaction",     &sendrawtransaction,     false, {"hexstring","allowhighfees"} },
+    { "rawtransactions",    "testmempoolaccept",      &testmempoolaccept,      true,  {"rawtxs","allowhighfees"} },
     { "rawtransactions",    "signrawtransaction",     &signrawtransaction,     false, {"hexstring","prevtxs","privkeys","sighashtype"} }, /* uses wallet if enabled */
 };
 // clang-format on

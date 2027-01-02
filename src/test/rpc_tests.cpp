@@ -3,12 +3,16 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "core_io.h"
+#include "script/standard.h"
 #include "rpc/server.h"
 #include "rpc/client.h"
 #include "rpc/protocol.h"
 #include "sapling/sapling_core_write.h"
 
 #include "netbase.h"
+#include "validation.h"
+#include "txdb.h"
 #include "util/system.h"
 
 #include "test/test_pivx.h"
@@ -54,6 +58,45 @@ UniValue CallRPC(std::string args)
 
 
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
+
+BOOST_AUTO_TEST_CASE(testmempoolaccept_arguments)
+{
+    const auto args = RPCConvertValues("testmempoolaccept", {"[\"abcd\"]", "true"});
+    BOOST_REQUIRE(args[0].isArray());
+    BOOST_CHECK_EQUAL(args[0][0].get_str(), "abcd");
+    BOOST_CHECK(args[1].get_bool());
+}
+
+BOOST_FIXTURE_TEST_CASE(testmempoolaccept_cache, TestChain100Setup)
+{
+    // Spend a mature fixture coinbase as in txvalidationcache_tests.
+    const CScript script = CScript() << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG;
+    const COutPoint input(coinbaseTxns[0].GetHash(), 0);
+    CMutableTransaction spend;
+    spend.nVersion = 1;
+    spend.vin.emplace_back(input);
+    spend.vout.emplace_back(11 * CENT, script);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(coinbaseKey.Sign(SignatureHash(script, spend, 0, SIGHASH_ALL, 0, SIGVERSION_BASE), sig));
+    sig.push_back(SIGHASH_ALL);
+    spend.vin[0].scriptSig << sig;
+
+    LOCK(cs_main);
+    FlushStateToDisk();
+    BOOST_REQUIRE(!pcoinsTip->HaveCoinInCache(input));
+    const std::string command = "testmempoolaccept [\"" + EncodeHexTx(CTransaction(spend)) + "\"] true";
+    const auto result = CallRPC(command);
+    BOOST_REQUIRE_EQUAL(result.size(), 1U);
+    BOOST_CHECK(result[0]["allowed"].get_bool());
+    BOOST_CHECK_EQUAL(mempool.size(), 0U);
+    BOOST_CHECK(!pcoinsTip->HaveCoinInCache(input));
+
+    // A coin already in the cache must stay there.
+    BOOST_REQUIRE(pcoinsTip->HaveCoin(input));
+    BOOST_REQUIRE(pcoinsTip->HaveCoinInCache(input));
+    BOOST_CHECK_EQUAL(CallRPC(command).write(), result.write());
+    BOOST_CHECK(pcoinsTip->HaveCoinInCache(input));
+}
 
 BOOST_AUTO_TEST_CASE(compact_sapling_transaction)
 {

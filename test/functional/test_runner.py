@@ -117,6 +117,8 @@ BASE_SCRIPTS= [
     'wallet_listtransactions.py',               # ~ 97 sec
     'wallet_listreceivedby.py',                 # ~ 94 sec
     'mining_pos_fakestake.py',                  # ~ 94 sec
+    'mempool_accept.py',
+    'mempool_accept_review.py',
     'mempool_reorg.py',                         # ~ 92 sec
     'interface_zmq.py',                         # ~ 90 sec
     'wallet_encryption.py',                     # ~ 89 sec
@@ -264,6 +266,8 @@ LEGACY_SKIP_TESTS = [
     'interface_http.py',
     'interface_rest.py',
     'interface_rpc.py',
+    'mempool_accept.py',
+    'mempool_accept_review.py',
     'mempool_reorg.py',
     'mempool_resurrect.py',
     'mempool_spend_coinbase.py',
