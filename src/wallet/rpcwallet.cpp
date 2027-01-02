@@ -25,6 +25,7 @@
 #include "shutdown.h"
 #include "spork.h"
 #include "timedata.h"
+#include "unifiedaddress.h"
 #include "utilmoneystr.h"
 #include "wallet/wallet.h"
 #include "wallet/walletdb.h"
@@ -1139,6 +1140,35 @@ static UniValue ShieldSendManyTo(CWallet * const pwallet,
     return txid;
 }
 
+static const std::string unifiedSendHelp =
+    "\nUnified addresses are new. Other wallets, exchanges and older versions reject them.\n"
+    "Give them a single address instead. The desktop send page does not support this form yet.\n"
+    "Our send commands always pay the private part, never the public part. sendtoaddress and\n"
+    "sendmany hide only the receiver. The public inputs and amount stay visible on the chain.\n"
+    "shieldsendmany and rawshieldsendmany also hide inputs and amounts with a private source.\n";
+
+static std::string ReplaceUnifiedAddress(const std::string& str)
+{
+    if (!HasUnifiedName(str, Params())) return str;
+    UnifiedAddress address;
+    std::string error;
+    if (!DecodeUnifiedAddress(str, Params(), address, error))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, error);
+    const auto shield = address.GetShield();
+    if (!shield)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "No private part that this program can pay");
+    return KeyIO::EncodePaymentAddress(*shield);
+}
+
+static UniValue ReplaceFeeAddresses(const UniValue& addresses)
+{
+    UniValue result(UniValue::VARR);
+    // Keep shieldsendmany calling conventions. Scalar values have no entries.
+    for (size_t i = 0; i < addresses.size(); ++i)
+        result.push_back(ReplaceUnifiedAddress(addresses[i].get_str()));
+    return result;
+}
+
 UniValue sendtoaddress(const JSONRPCRequest& request)
 {
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
@@ -1150,7 +1180,7 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
         throw std::runtime_error(
             "sendtoaddress \"address\" amount ( \"comment\" \"comment-to\" subtract_fee )\n"
             "\nSend an amount to a given address. The amount is a real and is rounded to the nearest 0.00000001\n" +
-            HelpRequiringPassphrase(pwallet) + "\n"
+            unifiedSendHelp + HelpRequiringPassphrase(pwallet) + "\n"
 
             "\nArguments:\n"
             "1. \"address\"     (string, required) The pivx address to send to.\n"
@@ -1179,7 +1209,7 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
     pwallet->BlockUntilSyncedToCurrentChain();
 
     bool isStaking = false, isExchange = false, isShielded = false;
-    const std::string addrStr = request.params[0].get_str();
+    const std::string addrStr = ReplaceUnifiedAddress(request.params[0].get_str());
     const CWDestination& destination = Standard::DecodeDestination(addrStr, isStaking, isExchange, isShielded);
     if (!Standard::IsValidDestination(destination) || isStaking)
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid PIVX address");
@@ -1726,7 +1756,7 @@ static SaplingOperation CreateShieldedTransaction(CWallet* const pwallet, const 
     }
 
     // Param 4: subtractFeeFromAmount addresses
-    const UniValue subtractFeeFromAmount = request.params[4];
+    const UniValue subtractFeeFromAmount = ReplaceFeeAddresses(request.params[4]);
 
     // Param 1: array of outputs
     UniValue outputs = request.params[1].get_array();
@@ -1750,7 +1780,7 @@ static SaplingOperation CreateShieldedTransaction(CWallet* const pwallet, const 
                 throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid parameter, unknown key: ")+name_);
         }
 
-        std::string address = find_value(o, "address").get_str();
+        const std::string address = ReplaceUnifiedAddress(find_value(o, "address").get_str());
         CTxDestination taddr = DecodeDestination(address);
         Optional<libzcash::SaplingPaymentAddress> saddr;
 
@@ -1865,7 +1895,7 @@ UniValue shieldsendmany(const JSONRPCRequest& request)
                 "\nSend to many recipients. Amounts are decimal numbers with at most 8 digits of precision."
                 "\nChange generated from a transparent addr flows to a new  transparent addr address, while change generated from a shield addr returns to itself."
                 "\nWhen sending coinbase UTXOs to a shield addr, change is not allowed. The entire value of the UTXO(s) must be consumed."
-                + HelpRequiringPassphrase(pwallet) + "\n"
+                + unifiedSendHelp + HelpRequiringPassphrase(pwallet) + "\n"
 
                 "\nArguments:\n"
                 "1. \"fromaddress\"         (string, required) The transparent addr or shield addr to send the funds from.\n"
@@ -1928,7 +1958,7 @@ UniValue rawshieldsendmany(const JSONRPCRequest& request)
                 "\nAmounts are decimal numbers with at most 8 digits of precision."
                 "\nChange generated from a transparent addr flows to a new  transparent addr address, while change generated from a shield addr returns to itself."
                 "\nWhen sending coinbase UTXOs to a shield addr, change is not allowed. The entire value of the UTXO(s) must be consumed."
-                + HelpRequiringPassphrase(pwallet) + "\n"
+                + unifiedSendHelp + HelpRequiringPassphrase(pwallet) + "\n"
 
                 "\nArguments:\n"
                 "1. \"fromaddress\"         (string, required) The transparent addr or shield addr to send the funds from.\n"
@@ -2433,7 +2463,7 @@ UniValue sendmany(const JSONRPCRequest& request)
             "sendmany \"\" {\"address\":amount,...} ( minconf \"comment\" include_delegated )\n"
             "\nSend to multiple destinations. Recipients are transparent or shield PIVX addresses.\n"
             "\nAmounts are double-precision floating point numbers.\n"
-            + HelpRequiringPassphrase(pwallet) + "\n"
+            + unifiedSendHelp + HelpRequiringPassphrase(pwallet) + "\n"
 
             "\nArguments:\n"
             "1. \"dummy\"               (string, required) Must be set to \"\" for backwards compatibility.\n"
@@ -2480,7 +2510,15 @@ UniValue sendmany(const JSONRPCRequest& request)
     if (!request.params[0].isNull() && !request.params[0].get_str().empty()) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Dummy value must be set to \"\"");
     }
-    const UniValue sendTo = request.params[1].get_obj();
+    const auto& amounts = request.params[1].get_obj();
+    UniValue sendTo(UniValue::VOBJ);
+    for (size_t i = 0; i < amounts.size(); ++i) {
+        const auto address = ReplaceUnifiedAddress(amounts.getKeys()[i]);
+        // pushKV would silently replace a payment to the same Sapling receiver.
+        if (sendTo.exists(address))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, duplicated address: " + address);
+        sendTo.pushKV(address, amounts.getValues()[i]);
+    }
     const int nMinDepth = request.params.size() > 2 ? request.params[2].get_int() : 1;
     const std::string comment = (request.params.size() > 3 && !request.params[3].isNull() && !request.params[3].get_str().empty()) ?
                         request.params[3].get_str() : "";
@@ -2488,7 +2526,7 @@ UniValue sendmany(const JSONRPCRequest& request)
 
     UniValue subtractFeeFromAmount(UniValue::VARR);
     if (request.params.size() > 5 && !request.params[5].isNull())
-        subtractFeeFromAmount = request.params[5].get_array();
+        subtractFeeFromAmount = ReplaceFeeAddresses(request.params[5].get_array());
 
     // Check  if any recipient address is shield
     bool fShieldSend = false;

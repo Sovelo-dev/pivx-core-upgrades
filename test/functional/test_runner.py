@@ -224,6 +224,8 @@ SAPLING_SCRIPTS = [
     'sapling_wallet_nullifiers.py',             # ~ 190 sec
     'sapling_wallet_listreceived.py',           # ~ 157 sec
     'sapling_wallet_send.py',                   # ~ 126 sec
+    'rpc_unified_address.py',
+    'rpc_unified_address_review.py',
     'sapling_mempool.py',                       # ~ 98 sec
     'sapling_wallet_persistence.py',            # ~ 90 sec
     'sapling_changeaddresses.py',               # ~ 66 sec
@@ -296,6 +298,8 @@ LEGACY_SKIP_TESTS = [
     'sapling_compactmempool_review.py',
     'sapling_wallet_persistence.py',
     'sapling_wallet_send.py',
+    'rpc_unified_address.py',
+    'rpc_unified_address_review.py',
     'sapling_wallet.py',
     'sapling_changeaddresses.py',
     'sapling_key_import_export.py',

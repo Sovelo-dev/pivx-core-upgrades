@@ -18,6 +18,7 @@
 #include "spork.h"
 #include "timedata.h"
 #include "tiertwo/tiertwo_sync_state.h"
+#include "unifiedaddress.h"
 #include "util/system.h"
 #include "wallet/rpcwallet.h"
 #ifdef ENABLE_WALLET
@@ -389,6 +390,84 @@ private:
     bool isStaking{false};
 };
 
+static const std::string unifiedHelp =
+    "\nUnified addresses are new. Other wallets, exchanges and older versions reject them.\n"
+    "Give them a single address instead. The desktop send page does not support this form yet.\n"
+    "Our send commands always pay the private part, never the public part. sendtoaddress and\n"
+    "sendmany hide only the receiver. The public inputs and amount stay visible on the chain.\n"
+    "shieldsendmany and rawshieldsendmany also hide inputs and amounts with a private source.\n";
+
+static UniValue createunifiedaddress(const JSONRPCRequest& request)
+{
+    if (request.fHelp)
+        throw std::runtime_error(
+            "createunifiedaddress \"address1\" \"address2\"\n"
+            "\nJoin one public address (key or script) and one private Sapling address in either order.\n"
+            "Both arguments are required strings. Returns the unified address as text.\n"
+            "No wallet is needed. Nothing is stored or checked for ownership.\n"
+            "Use validateaddress in your wallet to check ismine.\n"
+            "Anyone who sees this address can link both parts. Use a fresh public address.\n"
+            "Labels and lists use single addresses. viewshieldtransaction shows the ps address.\n" +
+            unifiedHelp + "\nExample:\n" +
+            HelpExampleCli("createunifiedaddress", "\"DMJRSsuU9zfyrvxVaAEFQqK4MxZg6vgeS6\" \"ps1ra969yfhvhp73rw5ak2xvtcm9fkuqsnmad7qln79mphhdrst3lwu9vvv03yuyqlh42p42st47qd\"") +
+            "Result: ptu1dt52lt7hquz73d5zvmsdsdaglyddx0mgusax72a3jcg0q0na5hv673apcgxfq5mz4fz4x89ykelmthhxt0tljj23klmmtzdgkun7f0myu89zmayjl6mf7qg3fc7w83vtet84u2pgq6v\n");
+
+    if (request.params.size() != 2)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected two addresses");
+
+    UnifiedAddress address;
+    for (const auto& value : request.params.getValues()) {
+        if (!value.isStr())
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected an address string");
+        const auto str = value.get_str();
+        bool isStaking = false, isExchange = false;
+        const auto dest = DecodeDestination(str, isStaking, isExchange);
+        if (isStaking || isExchange)
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Staking and exchange addresses are not supported");
+        if (IsValidDestination(dest)) {
+            if (!address.AddTransparent(dest))
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected one public address");
+        } else {
+            const auto shield = KeyIO::DecodeSaplingPaymentAddress(str);
+            if (!shield || !address.AddShield(*shield))
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected one valid Sapling address");
+        }
+    }
+    const auto encoded = EncodeUnifiedAddress(address, Params());
+    if (encoded.empty())
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Cannot encode unified address");
+    return encoded;
+}
+
+static UniValue DescribeUnifiedAddress(const std::string& str, CWallet* pwallet)
+{
+    UnifiedAddress address;
+    std::string error;
+    const bool decoded = DecodeUnifiedAddress(str, Params(), address, error);
+    const auto dest = address.GetTransparent();
+    const auto shield = address.GetShield();
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("isvalid", decoded && bool(shield));
+    result.pushKV("address", str);
+    result.pushKV("isunified", true);
+    if (decoded) {
+        if (IsValidDestination(dest)) result.pushKV("transparentaddress", EncodeDestination(dest));
+        if (shield) result.pushKV("shieldaddress", KeyIO::EncodePaymentAddress(*shield));
+        result.pushKV("unknownparts", int(address.CountUnknown()));
+        if (!shield) error = "No private part that this program can pay";
+    }
+#ifdef ENABLE_WALLET
+    if (pwallet) {
+        const bool mine = decoded && address.CountUnknown() == 0 &&
+            (!IsValidDestination(dest) || (IsMine(*pwallet, dest) & (ISMINE_SPENDABLE_ALL | ISMINE_COLD))) &&
+            (!shield || pwallet->HaveSpendingKeyForPaymentAddress(*shield));
+        result.pushKV("ismine", mine);
+    }
+#endif
+    if (!error.empty()) result.pushKV("error", error);
+    return result;
+}
+
 UniValue validateaddress(const JSONRPCRequest& request)
 {
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
@@ -396,14 +475,14 @@ UniValue validateaddress(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 1)
         throw std::runtime_error(
             "validateaddress \"pivxaddress\"\n"
-            "\nReturn information about the given pivx address.\n"
+            "\nReturn information about the given pivx address.\n" + unifiedHelp +
 
             "\nArguments:\n"
             "1. \"pivxaddress\"     (string, required) The pivx address to validate\n"
 
             "\nResult:\n"
             "{\n"
-            "  \"isvalid\" : true|false,         (boolean) If the address is valid or not. If not, this is the only property returned.\n"
+            "  \"isvalid\" : true|false,         (boolean) If the address is valid or not. Only field on failure except for unified addresses.\n"
             "  \"address\" : \"pivxaddress\",    (string) The pivx address validated\n"
             "  \"scriptPubKey\" : \"hex\",       (string) The hex encoded scriptPubKey generated by the address -only if is standard address-\n"
             "  \"ismine\" : true|false,          (boolean) If the address is yours or not\n"
@@ -413,7 +492,12 @@ UniValue validateaddress(const JSONRPCRequest& request)
             "  \"hex\" : \"hex\",                (string, optional) The redeemscript for the P2SH address -only if standard address-\n"
             "  \"pubkey\" : \"publickeyhex\",    (string) The hex value of the raw public key -only if standard address-\n"
             "  \"iscompressed\" : true|false,    (boolean) If the address is compressed -only if standard address-\n"
-            "  \"label\" : \"label\"             (string) The label associated with the address, \"\" is the default label\n"
+            "  \"label\" : \"label\",            (string) The label associated with the address, \"\" is the default label\n"
+            "  \"isunified\" : true,            (boolean) Unified address. Valid only with a payable private part.\n"
+            "  \"transparentaddress\" : \"...\",  (string) Public part if present\n"
+            "  \"shieldaddress\" : \"...\",       (string) Private part if present\n"
+            "  \"unknownparts\" : n,            (numeric) Unrecognized parts. ismine requires all parts known and owned.\n"
+            "  \"error\" : \"...\",               (string) Why the unified address is invalid\n"
             // Sapling
             "  \"diversifier\" : \"hex\",       (string) [sapling] The hex value of the diversifier, d -only if is sapling address-\n"
             "  \"diversifiedtransmissionkey\" : \"hex\", (string) [sapling] The hex value of pk_d -only if is sapling address-\n"
@@ -431,6 +515,8 @@ UniValue validateaddress(const JSONRPCRequest& request)
 #endif
 
     std::string strAddress = request.params[0].get_str();
+
+    if (HasUnifiedName(strAddress, Params())) return DescribeUnifiedAddress(strAddress, pwallet);
 
     // First check if it's a regular address
     bool isStaking = false;
@@ -857,6 +943,7 @@ static const CRPCCommand commands[] =
 
     { "util",               "createmultisig",         &createmultisig,         true,  {"nrequired","keys"} },
     { "util",               "logging",                &logging,                true,  {"include", "exclude"} },
+    { "util",               "createunifiedaddress",   &createunifiedaddress,   true,  {"address1", "address2"} },
     { "util",               "validateaddress",        &validateaddress,        true,  {"pivxaddress"} }, /* uses wallet if enabled */
     { "util",               "verifymessage",          &verifymessage,          true,  {"pivxaddress","signature","message"} },
 
