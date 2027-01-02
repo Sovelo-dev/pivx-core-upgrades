@@ -334,31 +334,33 @@ OperationResult SaplingOperation::loadUtxos(TxValues& txValues)
         return errorOut("Insufficient funds, no available UTXO to spend");
     }
 
-    // sort in descending order, so higher utxos appear first
-    std::sort(transInputs.begin(), transInputs.end(), [](const COutput& i, const COutput& j) -> bool {
-        return i.Value() > j.Value();
+    const bool whole_addresses = CWallet::AvoidPartialSpends(coinControl);
+    auto groups = GroupOutputs(transInputs, whole_addresses);
+    std::sort(groups.begin(), groups.end(), [](const OutputGroup& a, const OutputGroup& b) {
+        return a.value > b.value;
     });
 
-    // Final step, append utxo to the transaction
-
-    // Get dust threshold
-    CAmount dustThreshold = GetDustThreshold(dustRelayFee);
-    CAmount dustChange = -1;
+    const CAmount dustThreshold = GetDustThreshold(dustRelayFee);
+    const auto enough = [&](CAmount value) {
+        return value == txValues.target || value >= txValues.target + dustThreshold;
+    };
+    auto first = groups.begin();
+    if (whole_addresses) {
+        // Prefer the smallest single group that leaves usable change.
+        auto best = std::find_if(groups.rbegin(), groups.rend(), [&](const OutputGroup& group) {
+            return enough(group.value);
+        });
+        if (best != groups.rend()) first = best.base() - 1;
+    }
 
     CAmount selectedUTXOAmount = 0;
     std::vector<COutput> selectedTInputs;
-    for (const COutput& t : transInputs) {
-        const auto& outPoint = t.tx->tx->vout[t.i];
-        selectedUTXOAmount += outPoint.nValue;
-        selectedTInputs.emplace_back(t);
-        if (selectedUTXOAmount >= txValues.target) {
-            // Select another utxo if there is change less than the dust threshold.
-            dustChange = selectedUTXOAmount - txValues.target;
-            if (dustChange == 0 || dustChange >= dustThreshold) {
-                break;
-            }
-        }
+    for (auto it = first; it != groups.end(); ++it) {
+        selectedUTXOAmount += it->value;
+        selectedTInputs.insert(selectedTInputs.end(), it->coins.begin(), it->coins.end());
+        if (enough(selectedUTXOAmount)) break;
     }
+    const CAmount dustChange = selectedUTXOAmount - txValues.target;
 
     // Not enough funds
     if (selectedUTXOAmount < txValues.target) {

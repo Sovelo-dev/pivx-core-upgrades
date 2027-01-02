@@ -62,14 +62,6 @@ const uint256 CWalletTx::ABANDON_HASH(uint256S("00000000000000000000000000000000
  * @{
  */
 
-struct CompareValueOnly {
-    bool operator()(const std::pair<CAmount, std::pair<const CWalletTx*, unsigned int> >& t1,
-        const std::pair<CAmount, std::pair<const CWalletTx*, unsigned int> >& t2) const
-    {
-        return t1.first < t2.first;
-    }
-};
-
 std::string COutput::ToString() const
 {
     return strprintf("COutput(%s, %d, %d) [%s]", tx->GetHash().ToString(), i, nDepth, FormatMoney(tx->tx->vout[i].nValue));
@@ -2670,7 +2662,7 @@ std::map<CTxDestination , std::vector<COutput> > CWallet::AvailableCoinsByAddres
     return mapCoins;
 }
 
-static void ApproximateBestSubset(const std::vector<std::pair<CAmount, std::pair<const CWalletTx*,unsigned int> > >& vValue, const CAmount& nTotalLower, const CAmount& nTargetValue,
+static void ApproximateBestSubset(const std::vector<const OutputGroup*>& vValue, const CAmount& nTotalLower, const CAmount& nTargetValue,
                                   std::vector<char>& vfBest, CAmount& nBest, int iterations = 1000)
 {
     std::vector<char> vfIncluded;
@@ -2693,7 +2685,7 @@ static void ApproximateBestSubset(const std::vector<std::pair<CAmount, std::pair
                 //because there may be some privacy improvement by making
                 //the selection random.
                 if (nPass == 0 ? insecure_rand.randbool() : !vfIncluded[i]) {
-                    nTotal += vValue[i].first;
+                    nTotal += vValue[i]->value;
                     vfIncluded[i] = true;
                     if (nTotal >= nTargetValue) {
                         fReachedTarget = true;
@@ -2701,7 +2693,7 @@ static void ApproximateBestSubset(const std::vector<std::pair<CAmount, std::pair
                             nBest = nTotal;
                             vfBest = vfIncluded;
                         }
-                        nTotal -= vValue[i].first;
+                        nTotal -= vValue[i]->value;
                         vfIncluded[i] = false;
                     }
                 }
@@ -2755,69 +2747,96 @@ bool CWallet::StakeableCoins(std::vector<CStakeableOutput>* pCoins)
     return (pCoins && !pCoins->empty());
 }
 
+bool CWallet::AvoidPartialSpends(const CCoinControl* coinControl)
+{
+    return coinControl ? coinControl->m_avoid_partial_spends :
+                         gArgs.GetBoolArg("-avoidpartialspends", DEFAULT_AVOIDPARTIALSPENDS);
+}
+
+std::vector<OutputGroup> GroupOutputs(const std::vector<COutput>& coins, bool whole_addresses)
+{
+    std::vector<OutputGroup> groups;
+    std::map<CTxDestination, OutputGroup> by_address;
+    for (const auto& coin : coins) {
+        if (!coin.fSpendable) continue;
+        const auto& script = coin.tx->tx->vout[coin.i].scriptPubKey;
+        CTxDestination dest;
+        if (!whole_addresses || coin.nDepth <= 0 || coin.Value() == Params().GetConsensus().nMNCollateralAmt ||
+            script.IsPayToColdStaking() || !ExtractDestination(script, dest)) {
+            groups.push_back({{coin}, coin.Value()});
+            continue;
+        }
+        auto& group = by_address[dest];
+        group.coins.push_back(coin);
+        group.value += coin.Value();
+    }
+    for (auto& entry : by_address) {
+        auto& group = entry.second;
+        if (group.coins.size() <= MAX_GROUP_COINS) {
+            groups.push_back(std::move(group));
+        } else {
+            // Splitting into batches would still leave funds on this address.
+            for (const auto& coin : group.coins) groups.push_back({{coin}, coin.Value()});
+        }
+    }
+    return groups;
+}
+
 bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, int nConfMine, int nConfTheirs, uint64_t nMaxAncestors, std::vector<COutput> vCoins, std::set<std::pair<const CWalletTx*, unsigned int> >& setCoinsRet, CAmount& nValueRet) const
+{
+    return SelectCoinsMinConf(nTargetValue, nConfMine, nConfTheirs, nMaxAncestors,
+                              GroupOutputs(vCoins, false), setCoinsRet, nValueRet);
+}
+
+bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, int nConfMine, int nConfTheirs, uint64_t nMaxAncestors, const std::vector<OutputGroup>& groups, std::set<std::pair<const CWalletTx*, unsigned int> >& setCoinsRet, CAmount& nValueRet) const
 {
     setCoinsRet.clear();
     nValueRet = 0;
+    const auto select = [&](const OutputGroup* group) {
+        for (const auto& coin : group->coins) setCoinsRet.emplace(coin.tx, coin.i);
+        nValueRet += group->value;
+    };
+    const auto eligible = [&](const COutput& coin) {
+        return coin.nDepth >= (coin.tx->IsFromMe(ISMINE_ALL) ? nConfMine : nConfTheirs) &&
+               mempool.TransactionWithinChainLimit(coin.tx->GetHash(), nMaxAncestors);
+    };
 
-    // List of values less than target
-    std::pair<CAmount, std::pair<const CWalletTx*, unsigned int> > coinLowestLarger;
-    coinLowestLarger.first = std::numeric_limits<CAmount>::max();
-    coinLowestLarger.second.first = nullptr;
-    std::vector<std::pair<CAmount, std::pair<const CWalletTx*, unsigned int> > > vValue;
+    std::vector<const OutputGroup*> shuffled;
+    shuffled.reserve(groups.size());
+    for (const auto& group : groups) shuffled.push_back(&group);
+    Shuffle(shuffled.begin(), shuffled.end(), FastRandomContext());
+
+    const OutputGroup* lowestLarger = nullptr;
+    std::vector<const OutputGroup*> vValue;
     CAmount nTotalLower = 0;
-
-    Shuffle(vCoins.begin(), vCoins.end(), FastRandomContext());
-
-    for (const COutput& output : vCoins) {
-        if (!output.fSpendable)
-            continue;
-
-        const CWalletTx* pcoin = output.tx;
-
-        if (output.nDepth < (pcoin->IsFromMe(ISMINE_ALL) ? nConfMine : nConfTheirs)) {
-            continue;
-        }
-
-        if (!mempool.TransactionWithinChainLimit(pcoin->GetHash(), nMaxAncestors)) {
-            continue;
-        }
-
-        int i = output.i;
-        CAmount n = pcoin->tx->vout[i].nValue;
-
-        std::pair<CAmount, std::pair<const CWalletTx*, unsigned int> > coin = std::make_pair(n, std::make_pair(pcoin, i));
-
-        if (n == nTargetValue) {
-            setCoinsRet.insert(coin.second);
-            nValueRet += coin.first;
+    for (const auto* group : shuffled) {
+        if (!std::all_of(group->coins.begin(), group->coins.end(), eligible)) continue;
+        if (group->value == nTargetValue) {
+            select(group);
             return true;
-        } else if (n < nTargetValue + MIN_CHANGE) {
-            vValue.push_back(coin);
-            nTotalLower += n;
-        } else if (n < coinLowestLarger.first) {
-            coinLowestLarger = coin;
+        } else if (group->value < nTargetValue + MIN_CHANGE) {
+            vValue.push_back(group);
+            nTotalLower += group->value;
+        } else if (!lowestLarger || group->value < lowestLarger->value) {
+            lowestLarger = group;
         }
     }
 
     if (nTotalLower == nTargetValue) {
-        for (unsigned int i = 0; i < vValue.size(); ++i) {
-            setCoinsRet.insert(vValue[i].second);
-            nValueRet += vValue[i].first;
-        }
+        for (const auto* group : vValue) select(group);
         return true;
     }
 
     if (nTotalLower < nTargetValue) {
-        if (coinLowestLarger.second.first == nullptr)
-                return false;
-        setCoinsRet.insert(coinLowestLarger.second);
-        nValueRet += coinLowestLarger.first;
+        if (!lowestLarger) return false;
+        select(lowestLarger);
         return true;
     }
 
     // Solve subset sum by stochastic approximation
-    std::sort(vValue.rbegin(), vValue.rend(), CompareValueOnly());
+    std::sort(vValue.begin(), vValue.end(), [](const OutputGroup* a, const OutputGroup* b) {
+        return a->value > b->value;
+    });
     std::vector<char> vfBest;
     CAmount nBest;
 
@@ -2827,17 +2846,15 @@ bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, int nConfMine, int
 
     // If we have a bigger coin and (either the stochastic approximation didn't find a good solution,
     //                                   or the next bigger coin is closer), return the bigger coin
-    if (coinLowestLarger.second.first &&
-        ((nBest != nTargetValue && nBest < nTargetValue + MIN_CHANGE) || coinLowestLarger.first <= nBest)) {
-        setCoinsRet.insert(coinLowestLarger.second);
-        nValueRet += coinLowestLarger.first;
+    if (lowestLarger &&
+        ((nBest != nTargetValue && nBest < nTargetValue + MIN_CHANGE) || lowestLarger->value <= nBest)) {
+        select(lowestLarger);
     } else {
         std::string s = "CWallet::SelectCoinsMinConf best subset: ";
         for (unsigned int i = 0; i < vValue.size(); i++) {
             if (vfBest[i]) {
-                setCoinsRet.insert(vValue[i].second);
-                nValueRet += vValue[i].first;
-                s += FormatMoney(vValue[i].first) + " ";
+                select(vValue[i]);
+                s += FormatMoney(vValue[i]->value) + " ";
             }
         }
         LogPrintf("%s - total %s\n", s, FormatMoney(nBest));
@@ -2893,13 +2910,14 @@ bool CWallet::SelectCoinsToSpend(const std::vector<COutput>& vAvailableCoins, co
 
     size_t nMaxChainLength = std::min(gArgs.GetArg("-limitancestorcount", DEFAULT_ANCESTOR_LIMIT), gArgs.GetArg("-limitdescendantcount", DEFAULT_DESCENDANT_LIMIT));
 
+    const auto groups = GroupOutputs(vCoins, AvoidPartialSpends(coinControl));
     bool res = nTargetValue <= nValueFromPresetInputs ||
-            SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 1, 6, 0, vCoins, setCoinsRet, nValueRet) ||
-            SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 1, 1, 0, vCoins, setCoinsRet, nValueRet) ||
-            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, 2, vCoins, setCoinsRet, nValueRet)) ||
-            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, std::min((size_t)4, nMaxChainLength/3), vCoins, setCoinsRet, nValueRet)) ||
-            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, nMaxChainLength/2, vCoins, setCoinsRet, nValueRet)) ||
-            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, nMaxChainLength, vCoins, setCoinsRet, nValueRet));
+            SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 1, 6, 0, groups, setCoinsRet, nValueRet) ||
+            SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 1, 1, 0, groups, setCoinsRet, nValueRet) ||
+            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, 2, groups, setCoinsRet, nValueRet)) ||
+            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, std::min((size_t)4, nMaxChainLength/3), groups, setCoinsRet, nValueRet)) ||
+            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, nMaxChainLength/2, groups, setCoinsRet, nValueRet)) ||
+            (bSpendZeroConfChange && SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, 0, 1, nMaxChainLength, groups, setCoinsRet, nValueRet));
 
     // because SelectCoinsMinConf clears the setCoinsRet, we now add the possible inputs to the coinset
     setCoinsRet.insert(setPresetCoins.begin(), setPresetCoins.end());
@@ -3289,7 +3307,10 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
 
         // Limit size
         if (::GetSerializeSize(txNew, PROTOCOL_VERSION) >= MAX_STANDARD_TX_SIZE) {
-            strFailReason = _("Transaction too large");
+            const bool automatic = !coinControl || setCoins.size() > coinControl->QuantitySelected();
+            strFailReason = automatic && AvoidPartialSpends(coinControl) ?
+                _("Transaction too large. The setting -avoidpartialspends spends all coins of an address together. Send a smaller amount.") :
+                _("Transaction too large");
             return false;
         }
 

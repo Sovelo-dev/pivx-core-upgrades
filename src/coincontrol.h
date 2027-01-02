@@ -12,7 +12,10 @@
 #include "primitives/transaction.h"
 #include "sapling/address.h"
 #include "script/standard.h"
+#include "util/system.h"
 #include <unordered_set>
+
+static constexpr bool DEFAULT_AVOIDPARTIALSPENDS = false;
 
 class OutPointWrapper {
 public:
@@ -38,6 +41,7 @@ public:
     CTxDestination destChange = CNoDestination();
     //! If false, allows unselected inputs, but requires all selected inputs be used
     bool fAllowOtherInputs;
+    bool m_avoid_partial_spends;
     //! Includes watch only addresses which are solvable
     bool fAllowWatchOnly;
     //! Minimum absolute fee (not per kilobyte)
@@ -57,6 +61,7 @@ public:
         destChange = CNoDestination();
         setSelected.clear();
         fAllowOtherInputs = false;
+        m_avoid_partial_spends = gArgs.GetBoolArg("-avoidpartialspends", DEFAULT_AVOIDPARTIALSPENDS);
         fAllowWatchOnly = false;
         nMinimumTotalFee = 0;
         nFeeRate = CFeeRate(0);

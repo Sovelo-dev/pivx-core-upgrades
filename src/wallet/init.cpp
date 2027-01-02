@@ -6,6 +6,7 @@
 
 #include "wallet/init.h"
 
+#include "coincontrol.h"
 #include "guiinterfaceutil.h"
 #include "net.h"
 #include "util/system.h"
@@ -17,6 +18,11 @@
 std::string GetWalletHelpString(bool showDebug)
 {
     std::string strUsage = HelpMessageGroup("Wallet options:");
+    strUsage += HelpMessageOpt("-avoidpartialspends", strprintf(
+        "Spend the coins of an address together, so that later payments tell less about the rest. Unconfirmed, delegated and locked coins and coins as large as a masternode deposit are left out. "
+        "Payments get larger: 100 more coins cost about 0.0015 PIV, in a payment to a private address about 0.15 PIV. "
+        "Coins that were staking rest, and the change stakes again only after 600 blocks. "
+        "An address with more than %u coins is treated as without this setting (default: %u)", MAX_GROUP_COINS, DEFAULT_AVOIDPARTIALSPENDS));
     strUsage += HelpMessageOpt("-createwalletbackups=<n>", strprintf("Number of automatic wallet backups (default: %d)", DEFAULT_CREATEWALLETBACKUPS));
     strUsage += HelpMessageOpt("-disablewallet", strprintf("Do not load the wallet and disable wallet RPC calls (default: %u)", DEFAULT_DISABLE_WALLET));
     strUsage += HelpMessageOpt("-keypool=<n>", strprintf("Set key pool size to <n> (default: %u)", DEFAULT_KEYPOOL_SIZE));

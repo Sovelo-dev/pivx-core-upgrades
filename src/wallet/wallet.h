@@ -91,6 +91,7 @@ static const int64_t TIMESTAMP_MIN = 0;
 class CAddressBookIterator;
 class CCoinControl;
 class COutput;
+struct OutputGroup;
 class CStakeableOutput;
 class CReserveKey;
 class CScript;
@@ -828,6 +829,7 @@ public:
                         const CCoinControl* coinControl = nullptr,
                         AvailableCoinsFilter coinsFilter = AvailableCoinsFilter()
                         ) const;
+    static bool AvoidPartialSpends(const CCoinControl* coinControl);
     //! >> Available coins (spending)
     bool SelectCoinsToSpend(const std::vector<COutput>& vAvailableCoins, const CAmount& nTargetValue, std::set<std::pair<const CWalletTx*, unsigned int> >& setCoinsRet, CAmount& nValueRet, const CCoinControl* coinControl = nullptr) const;
 
@@ -836,6 +838,7 @@ public:
      * and the corresponding coin set.
      */
     bool SelectCoinsMinConf(const CAmount& nTargetValue, int nConfMine, int nConfTheirs, uint64_t nMaxAncestors, std::vector<COutput> vCoins, std::set<std::pair<const CWalletTx*, unsigned int> >& setCoinsRet, CAmount& nValueRet) const;
+    bool SelectCoinsMinConf(const CAmount& nTargetValue, int nConfMine, int nConfTheirs, uint64_t nMaxAncestors, const std::vector<OutputGroup>& groups, std::set<std::pair<const CWalletTx*, unsigned int> >& setCoinsRet, CAmount& nValueRet) const;
     //! >> Available coins (staking)
     bool StakeableCoins(std::vector<CStakeableOutput>* pCoins = nullptr);
     //! >> Available coins (P2CS)
@@ -1309,6 +1312,15 @@ public:
     CAmount Value() const { return tx->tx->vout[i].nValue; }
     std::string ToString() const;
 };
+
+static constexpr unsigned int MAX_GROUP_COINS = 100;
+
+struct OutputGroup {
+    std::vector<COutput> coins;
+    CAmount value{0};
+};
+
+std::vector<OutputGroup> GroupOutputs(const std::vector<COutput>& coins, bool whole_addresses);
 
 class CStakeableOutput : public COutput
 {
