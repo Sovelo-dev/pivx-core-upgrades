@@ -286,10 +286,10 @@ class FullBlockTest(PivxTestFramework):
         self.send_blocks([b23], True)
         self.save_spendable_output()
 
-        self.log.info("Reject a block of size MAX_BLOCK_BASE_SIZE + 2")
+        self.log.info("Reject a block of size MAX_BLOCK_BASE_SIZE + 1")
         self.move_tip(15)
         b24 = self.next_block(24)
-        b24 = self.create_sized_block(b24, out[6], MAX_BLOCK_BASE_SIZE + 2)
+        b24 = self.create_sized_block(b24, out[6], MAX_BLOCK_BASE_SIZE + 1)
         self.block_heights[b24.sha256] = height
         self.blocks[24] = b24
         self.send_blocks([b24], False, "bad-blk-length", reconnect=True)
@@ -1234,28 +1234,35 @@ class FullBlockTest(PivxTestFramework):
         self.sign_tx(tx1, spend.tx, spend.n)
         self.add_transactions_to_block(block, [tx1])
 
-        available_space = block_size - len(block.serialize())
-        idx = 0
-        while available_space > 138 and idx < num_of_txes:
+        def padded_tx(idx, padding):
             tx = CTransaction()
-            if 149999 < available_space:
-                script_length = 149999 - 141
-            else:
-                script_length = available_space - 138
-            script_output = CScript([b'\x00' * script_length])
-            tx.vout.append(CTxOut(0, script_output))
-            tx.vin.append(CTxIn(COutPoint(block.vtx[1].sha256, idx)))
-            tx.calc_sha256()
+            tx.vout.append(CTxOut(0, CScript([b'\x00' * padding])))
+            tx.vin.append(CTxIn(COutPoint(tx1.sha256, idx)))
             self.sign_tx(tx, spend.tx, spend.n)
-            self.add_transactions_to_block(block, [tx])
-            available_space = block_size - len(block.serialize())
-            idx += 1
+            return tx
+
+        # Share the space evenly to keep the last push away from length
+        # prefix changes. Allow roughly 141 bytes per signed transaction.
+        padding = (block_size - len(block.serialize())) // num_of_txes - 141
+        for idx in range(num_of_txes - 1):
+            self.add_transactions_to_block(block, [padded_tx(idx, padding)])
+
+        padding = block_size - len(block.serialize()) - 141
+        for _ in range(100):
+            # Re-sign on every attempt. Both signature and length prefixes
+            # can change size, so measure the whole block again.
+            self.add_transactions_to_block(block, [padded_tx(num_of_txes - 1, padding)])
+            size = len(block.serialize())
+            if size == block_size:
+                break
+            block.vtx.pop()
+            padding += block_size - size
+        else:
+            raise AssertionError(f"Expected {block_size} bytes after 100 attempts, last size was {size}")
+
         block.hashMerkleRoot = block.calc_merkle_root()
         block.solve()
-        # Make sure the math above worked out to produce a block_size-sized block
-        bsize = len(block.serialize())
-        if bsize not in [block_size - 1, block_size]:
-            self.log.warning("Created block of size %d" % bsize)
+        assert_equal(len(block.serialize()), block_size)
         return block
 
 

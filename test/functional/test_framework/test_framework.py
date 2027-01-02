@@ -432,7 +432,8 @@ class PivxTestFramework():
             "".join("\n  {!r}".format(b) for b in best_hash),
         ))
 
-    def sync_mempools(self, nodes=None, wait=1, timeout=60, flush_scheduler=True):
+    # A transaction may cross three peers with random relay delays averaging 5s each.
+    def sync_mempools(self, nodes=None, wait=1, timeout=180, flush_scheduler=True):
         """
         Wait until everybody has the same transactions in their memory
         pools

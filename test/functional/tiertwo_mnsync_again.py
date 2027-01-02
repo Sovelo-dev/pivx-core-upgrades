@@ -40,11 +40,16 @@ class MasternodeSyncAgainTest(PivxTestFramework):
         first.generate(5)
         wait_until(lambda: phase(first) == 3)
         wait_until(lambda: request_bytes() > 0, timeout=60)
+        # Hold the first clock, so that the test alone decides when ten seconds are over.
+        now = int(time.time())
+        first.setmocktime(now)
         time.sleep(2)  # the second node reads the question
         assert_equal(phase(first), 3)
         initial_bytes = request_bytes()
 
         second.setmocktime(0)
+        wait_until(lambda: second.mnsync("status")["IsBlockchainSynced"], timeout=60)
+        first.setmocktime(now + 10)
         try:
             wait_until(lambda: [phase(node) for node in self.nodes] == [999, 999], timeout=60)
         except AssertionError:
@@ -52,6 +57,7 @@ class MasternodeSyncAgainTest(PivxTestFramework):
             raise
 
         check_answer()
+        first.setmocktime(0)
         time.sleep(60)
         check_answer()
 

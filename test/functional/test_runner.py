@@ -150,6 +150,7 @@ BASE_SCRIPTS= [
     'mempool_resurrect.py',                     # ~ 51 sec
     'rpc_budget.py',                            # ~ 50 sec
     'feature_poolstake_script_review.py',
+    'feature_block_size_review.py',
     'mempool_spend_coinbase.py',                # ~ 50 sec
     'rpc_signrawtransaction.py',                # ~ 50 sec
     'rpc_decodescript.py',                      # ~ 50 sec
