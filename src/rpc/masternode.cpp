@@ -9,10 +9,12 @@
 #include "masternode-payments.h"
 #include "masternodeconfig.h"
 #include "masternodeman.h"
+#include "net.h"
 #include "netaddress.h"
 #include "netbase.h"
 #include "tiertwo/tiertwo_sync_state.h"
 #include "rpc/server.h"
+#include "util/system.h"
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
 #include "wallet/rpcwallet.h"
@@ -86,6 +88,10 @@ UniValue initmasternode(const JSONRPCRequest& request)
                 "\nExamples:\n" +
                 HelpExampleCli("initmasternode", "\"9247iC59poZmqBYt9iDh9wDam6v9S1rW5XekjLGyPnDhrDkP4AK\" \"187.24.32.124:51472\"") +
                 HelpExampleRpc("initmasternode", "\"bls-sk1xye8es37kk7y2mz7mad6yz7fdygttexqwhypa0u86hzw2crqgxfqy29ajm\""));
+    }
+
+    if (gArgs.GetBoolArg("-privatebroadcast", DEFAULT_PRIVATE_BROADCAST)) {
+        throw JSONRPCError(RPC_MISC_ERROR, "initmasternode cannot be used with -privatebroadcast");
     }
 
     std::string _strMasterNodePrivKey = request.params[0].get_str();

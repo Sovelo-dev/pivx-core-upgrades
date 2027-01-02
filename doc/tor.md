@@ -232,8 +232,9 @@ by default. Use your own Tor proxy with `-onion` or `-proxy`. The proxy
 operator can see both your address and the payment. Your internet provider
 can see that you use Tor. Leave `-maxshieldcachesize=0` so checking the
 payment does not prime the proof cache. You cannot combine this option with
-`-connect` or `-masternode`. In `pivx.conf` write `privatebroadcast=1`. A word
-such as `true` counts as 0 there and leaves the option off.
+`-connect` or `-masternode`. In `pivx.conf` write `privatebroadcast=1`. Only
+`0` (off), `1` (on) and an empty value (on) are valid, and `initmasternode`
+is unavailable while private broadcast is on.
 
 Each chosen masternode sees the payment, its timing and how you sent it.
 The node also tells it the time, rounded to ten seconds, so keep the clock of

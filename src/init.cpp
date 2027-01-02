@@ -461,7 +461,7 @@ std::string HelpMessage(HelpMessageMode mode)
     strUsage += HelpMessageOpt("-maxconnections=<n>", strprintf("Maintain at most <n> connections to peers (default: %u)", DEFAULT_MAX_PEER_CONNECTIONS));
     strUsage += HelpMessageOpt("-maxreceivebuffer=<n>", strprintf("Maximum per-connection receive buffer, <n>*1000 bytes (default: %u)", DEFAULT_MAXRECEIVEBUFFER));
     strUsage += HelpMessageOpt("-maxsendbuffer=<n>", strprintf("Maximum per-connection send buffer, <n>*1000 bytes (default: %u)", DEFAULT_MAXSENDBUFFER));
-    strUsage += HelpMessageOpt("-privatebroadcast", PrivateBroadcastHelp() + " (default off)");
+    strUsage += HelpMessageOpt("-privatebroadcast", "Accepts only 0 (off by default), 1 (on) or no value (on) and disables initmasternode while on. " + PrivateBroadcastHelp());
     strUsage += HelpMessageOpt("-onion=<ip:port>", strprintf("Use separate SOCKS5 proxy to reach peers via Tor hidden services (default: %s)", "-proxy"));
     strUsage += HelpMessageOpt("-onlynet=<net>", "Only connect to nodes in network <net> (ipv4, ipv6 or onion)");
     strUsage += HelpMessageOpt("-permitbaremultisig", strprintf("Relay non-P2SH multisig (default: %u)", DEFAULT_PERMIT_BAREMULTISIG));
@@ -1401,6 +1401,9 @@ bool AppInitMain()
         }
     }
 
+    const std::string privateBroadcastArg = gArgs.GetArg("-privatebroadcast", "");
+    if (!privateBroadcastArg.empty() && privateBroadcastArg != "0" && privateBroadcastArg != "1")
+        return UIError(strprintf(_("Unknown -privatebroadcast value %s"), privateBroadcastArg));
     if (gArgs.GetBoolArg("-privatebroadcast", DEFAULT_PRIVATE_BROADCAST)) {
         if (gArgs.IsArgSet("-connect"))
             return UIError(_("-privatebroadcast cannot be used with -connect"));
@@ -1410,6 +1413,7 @@ bool AppInitMain()
             return UIError(_("-privatebroadcast requires Tor"));
         if (gArgs.GetArg("-maxshieldcachesize", DEFAULT_MAX_SHIELD_CACHE_SIZE) > 0)
             return UIError(_("-privatebroadcast requires -maxshieldcachesize=0"));
+        LogPrintf("Private broadcast is on: sendrawtransaction uses Tor only\n");
     }
 
     // see Step 2: parameter interactions for more information about these

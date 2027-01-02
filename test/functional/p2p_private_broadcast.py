@@ -11,6 +11,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from pathlib import Path
 
 from tiertwo_deterministicmns import DIP3Test
 from tiertwo_mn_onion import onion_service
@@ -18,7 +19,7 @@ from wallet_resendwallettransactions import P2PStoreTxInvs
 from test_framework.authproxy import JSONRPCException
 from test_framework.messages import (CInv, hash256, msg_getdata, msg_inv, msg_pong,
                                      msg_verack, msg_version, MY_VERSION)
-from test_framework.mininode import MAGIC_BYTES, mininode_lock
+from test_framework.mininode import MAGIC_BYTES, P2PInterface, mininode_lock
 from test_framework.socks5 import Socks5Configuration, Socks5Server, recvall
 from test_framework.test_node import ErrorMatch
 from test_framework.util import (assert_equal, assert_raises_rpc_error, create_new_dmn,
@@ -92,6 +93,7 @@ class Receivers:
             with self.lock:
                 self.inv_count += 1
                 if self.inv_count == 3:
+                    self.nonce = struct.unpack_from("<Q", version, 72)[0]
                     self.ready.set()
         else:
             send(msg_getdata([self.inv]))
@@ -138,9 +140,56 @@ class PrivateBroadcastTest(DIP3Test):
         for c in calls:
             assert c.username and bytes(c.addr).decode() + ":" + str(c.port) in self.onions
 
+    def check_startup(self):
+        self.log.info("Check the private broadcast setting and the log for each start")
+        node = self.nodes[1]
+        args = [arg for arg in self.extra_args[1] if arg != "-privatebroadcast"]
+        log = Path(node.datadir, "regtest", "debug.log")
+        unknown = "Error: Unknown -privatebroadcast value "
+        for value in ("true", "yes", "on", "2", "-1", "01"):
+            node.assert_start_raises_init_error(args + ["-privatebroadcast=" + value], unknown + value)
+
+        def check_log(options, enabled):
+            offset = log.stat().st_size
+            self.start_node(1, args + options)
+            self.stop_node(1)
+            with log.open("rb") as f:
+                f.seek(offset)
+                lines = f.read().splitlines()
+            message = b"Private broadcast is on: sendrawtransaction uses Tor only"
+            assert_equal(sum(line.endswith(message) for line in lines), int(enabled))
+
+        check_log([], False)
+        check_log(["-privatebroadcast"], True)
+        check_log(["-privatebroadcast="], True)
+        check_log(["-privatebroadcast=1"], True)
+        check_log(["-privatebroadcast=0"], False)
+        check_log(["-noprivatebroadcast"], False)
+
+        # The last command-line value wins, even when an earlier one is invalid.
+        node.assert_start_raises_init_error(self.extra_args[1] + ["-privatebroadcast=yes"], unknown + "yes")
+        check_log(["-privatebroadcast=true", "-privatebroadcast=1"], True)
+
+        # The first value in the settings file wins unless the command line overrides it.
+        conf = Path(node.datadir, "pivx.conf")
+        original = conf.read_bytes()
+        try:
+            conf.write_bytes(original + b"privatebroadcast=true\n")
+            node.assert_start_raises_init_error(args, unknown + "true")
+            conf.write_bytes(original + b"privatebroadcast=true\nprivatebroadcast=0\n")
+            node.assert_start_raises_init_error(args, unknown + "true")
+            check_log(["-privatebroadcast=0"], False)
+            conf.write_bytes(original + b"privatebroadcast=1\nprivatebroadcast=true\n")
+            check_log([], True)
+        finally:
+            conf.write_bytes(original)
+
     def run_test(self):
         self.disable_mocktime()
         miner, node, ordinary = self.nodes
+        self.log.info("Only the private sender refuses initmasternode before checking its argument")
+        assert_raises_rpc_error(-1, "initmasternode cannot be used with -privatebroadcast", node.initmasternode, "")
+        assert_raises_rpc_error(-8, "Masternode key cannot be empty", ordinary.initmasternode, "")
         self.connect_nodes(2, 0)
         self.activate_spork(0, "SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT")
         assert_equal(self.set_spork(0, "SPORK_21_LEGACY_MNS_MAX_HEIGHT", 130), "success")
@@ -235,6 +284,14 @@ class PrivateBroadcastTest(DIP3Test):
         with ThreadPoolExecutor(1) as executor:
             call = executor.submit(get_rpc_proxy(node.url, 1).sendrawtransaction, raw)
             assert r.ready.wait(10)
+            self.log.info("An ordinary peer can complete a handshake with the same nonce")
+            other = node.add_p2p_connection(P2PInterface(), send_version=False, wait_for_verack=False)
+            greeting = msg_version()
+            greeting.nNonce = r.nonce
+            other.send_message(greeting)
+            other.wait_for_verack(timeout=5)
+            assert_equal(other.message_count["version"], 1)
+            other.sync_with_ping(timeout=5)
             assert_raises_rpc_error(-1, "Nothing was sent: another", node.sendrawtransaction, raw)
             start = time.monotonic()
             self.stop_node(1)
@@ -245,6 +302,7 @@ class PrivateBroadcastTest(DIP3Test):
                 pass
         r.check("hold", "hold", "hold")
         self.commands()
+        self.check_startup()
         for args, reason in [(["-connect=0"], "cannot be used with -connect"),
                              (["-masternode=1", "-listen=1"], "cannot be used with -masternode"),
                              (["-onion=0"], "requires Tor"),
