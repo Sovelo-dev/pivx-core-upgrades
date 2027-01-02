@@ -85,7 +85,8 @@ public:
     explicit SaplingOperation(const Consensus::Params& consensusParams, CWallet* _wallet);
     ~SaplingOperation();
 
-    OperationResult build();
+    // Fee-only builds stop before signing. Call clearTx() before rebuilding.
+    OperationResult build(bool fOnlyFee = false);
     OperationResult send(std::string& retTxHash);
     OperationResult buildAndSend(std::string& retTxHash);
 

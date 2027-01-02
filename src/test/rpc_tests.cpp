@@ -59,6 +59,14 @@ UniValue CallRPC(std::string args)
 
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
 
+BOOST_AUTO_TEST_CASE(mergetoshieldaddress_arguments)
+{
+    const auto args = RPCConvertValues("mergetoshieldaddress", {"from_shield", "addr", "5", "1.25", "true"});
+    BOOST_CHECK_EQUAL(args[2].get_int(), 5);
+    BOOST_CHECK_EQUAL(args[3].get_real(), 1.25);
+    BOOST_CHECK(args[4].get_bool());
+}
+
 BOOST_AUTO_TEST_CASE(testmempoolaccept_arguments)
 {
     const auto args = RPCConvertValues("testmempoolaccept", {"[\"abcd\"]", "true"});

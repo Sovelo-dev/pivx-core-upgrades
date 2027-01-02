@@ -18,6 +18,7 @@
 #include "messagesigner.h"
 #include "net.h"
 #include "policy/feerate.h"
+#include "policy/policy.h"
 #include "primitives/transaction.h"
 #include "rpc/server.h"
 #include "sapling/key_io_sapling.h"
@@ -1942,6 +1943,183 @@ UniValue shieldsendmany(const JSONRPCRequest& request)
     if (!res)
         throw JSONRPCError(RPC_WALLET_ERROR, res.getError());
     return txHash;
+}
+
+struct MergeGroup
+{
+    std::vector<std::pair<CAmount, BaseOutPoint>> coins;
+    CAmount total{0};
+};
+
+static bool IsMergeDestination(const CTxDestination& dest)
+{
+    return boost::get<CKeyID>(&dest) || boost::get<CExchangeKeyID>(&dest);
+}
+
+static libzcash::SaplingPaymentAddress MergeShieldAddress(CWallet& wallet, const std::string& address)
+{
+    const auto decoded = KeyIO::DecodePaymentAddress(address);
+    const auto* addr = boost::get<libzcash::SaplingPaymentAddress>(&decoded);
+    if (!IsValidPaymentAddress(decoded) || !addr || !wallet.HaveSpendingKeyForPaymentAddress(*addr))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected a spendable shield address of this wallet");
+    return *addr;
+}
+
+UniValue mergetoshieldaddress(const JSONRPCRequest& request)
+{
+    CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) return NullUniValue;
+
+    const auto& params = request.params;
+    if (request.fHelp || params.size() < 2 || params.size() > 5)
+        throw std::runtime_error(
+            "mergetoshieldaddress \"from\" \"toaddress\" ( max_coins max_amount dry_run )\n"
+            "Combine the smallest eligible coins into one private coin. The fee comes out of the sum.\n"
+            "1. from        A spendable address of this wallet, from_transparent or from_shield.\n"
+            "               from_transparent uses the public address with the most eligible coins,\n"
+            "               preferring the larger total on ties. Private addresses may be combined.\n"
+            "2. toaddress   A spendable private address of this wallet.\n"
+            "3. max_coins   Public 1 to 500 (default 100), private 2 to 50 (default 20).\n"
+            "4. max_amount  Maximum value of each input in PIV (default unlimited).\n"
+            "5. dry_run     true previews without sending (default false). Unlock the wallet first.\n"
+            "Public coins need one confirmation and must be mature and undelegated. Private coins\n"
+            "need five confirmations, including new coins you want to merge again. Locked coins,\n"
+            "possible public masternode deposits and coins below the private dust limit are skipped.\n"
+            "\nReturns from (public only), coins, amount, fee, received, remaining_coins, remaining_amount,\n"
+            "skipped_deposits, skipped_small and txid (only when sent). Amounts are in PIV.\n"
+            "Remaining totals cover all matching addresses before the new output. Stop scripts at the\n"
+            "first error even if coins remain. A lone private coin cannot be merged. A lone public\n"
+            "coin below about 0.0263 PIV may leave too little after the fee.\n"
+            "\nOthers see public inputs, their common ownership, sum and fee. They cannot see the\n"
+            "private address or later private use. Withdrawing the same sum soon may reveal a link.\n"
+            "Timing can also link consecutive payments. To combine public addresses use shieldsendmany,\n"
+            "which reveals that the addresses belong together.\n"
+            "Private coins do not stake. Rewards stop until coins return to a public address and wait\n"
+            "600 blocks. Use max_amount to keep large coins staking.\n"
+            "Allow about 0.0103 PIV plus 0.0015 per public or 0.0038 per private input.\n"
+            "100 public inputs cost about 0.16 PIV. Allow about two minutes for 50 private inputs, longer on slower computers.\n"
+            + HelpRequiringPassphrase(pwallet));
+
+    pwallet->BlockUntilSyncedToCurrentChain();
+    LOCK2(cs_main, pwallet->cs_wallet);
+    EnsureWalletIsUnlocked(pwallet);
+    if (sporkManager.IsSporkActive(SPORK_20_SAPLING_MAINTENANCE))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "SHIELD in maintenance (SPORK 20)");
+
+    const auto to = MergeShieldAddress(*pwallet, params[1].get_str());
+    const std::string from = params[0].get_str();
+    std::set<CTxDestination> destinations;
+    Optional<libzcash::SaplingPaymentAddress> address;
+    bool shielded = from == "from_shield";
+    if (!shielded && from != "from_transparent") {
+        if (IsValidDestinationString(from, false)) {
+            const auto dest = DecodeDestination(from);
+            if (!IsMergeDestination(dest) || IsMine(*pwallet, dest) != ISMINE_SPENDABLE)
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected a spendable public key address of this wallet");
+            destinations.insert(dest);
+        } else {
+            address = MergeShieldAddress(*pwallet, from);
+            shielded = true;
+        }
+    }
+
+    const int limit = params[2].isNull() ? (shielded ? 20 : 100) : params[2].get_int();
+    if (limit < (shielded ? 2 : 1) || limit > (shielded ? 50 : 500))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, shielded ? "max_coins must be 2 to 50" : "max_coins must be 1 to 500");
+    const CAmount maximum = params[3].isNull() ? 0 : AmountFromValue(params[3]);
+    if (!params[3].isNull() && maximum <= 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "max_amount must be positive");
+    const bool dryRun = !params[4].isNull() && params[4].get_bool();
+
+    const auto& consensus = Params().GetConsensus();
+    const CAmount dust = GetShieldedDustThreshold(dustRelayFee);
+    int deposits = 0, small = 0, count = 0;
+    CAmount total = 0;
+    MergeGroup privateNotes;
+    std::map<CTxDestination, MergeGroup> groups;
+    auto addCoin = [&](MergeGroup& group, CAmount value, const BaseOutPoint& op) {
+        if (!shielded && value == consensus.nMNCollateralAmt) {
+            ++deposits;
+        } else if (value < dust) {
+            ++small;
+        } else {
+            group.coins.emplace_back(value, op);
+            group.total += value;
+            total += value;
+            ++count;
+        }
+    };
+
+    if (shielded) {
+        std::vector<SaplingNoteEntry> notes;
+        pwallet->GetSaplingScriptPubKeyMan()->GetFilteredNotes(notes, address, 5);
+        for (const auto& entry : notes) {
+            const CAmount value = entry.note.value();
+            if (!maximum || value <= maximum) addCoin(privateNotes, value, entry.op);
+        }
+    } else {
+        std::vector<COutput> outputs;
+        CWallet::AvailableCoinsFilter filter(false, false, true, true, &destinations, 1, false, maximum);
+        pwallet->AvailableCoins(&outputs, nullptr, filter);
+        for (const auto& output : outputs) {
+            CTxDestination dest;
+            if (ExtractDestination(output.tx->tx->vout[output.i].scriptPubKey, dest) && IsMergeDestination(dest))
+                addCoin(groups[dest], output.Value(), COutPoint(output.tx->GetHash(), output.i));
+        }
+    }
+
+    if (count < (shielded ? 2 : 1))
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS,
+            strprintf("%s Skipped %d possible deposits and %d small coins.",
+                shielded ? "Private coins need 5 confirmations. One alone is not merged." : "No eligible public coins.",
+                deposits, small));
+
+    // max_element keeps the first destination in map order on a complete tie.
+    auto best = std::max_element(groups.begin(), groups.end(), [](const auto& a, const auto& b) {
+        const auto left = a.second.coins.size(), right = b.second.coins.size();
+        return left == right ? a.second.total < b.second.total : left < right;
+    });
+    auto& coins = shielded ? privateNotes.coins : best->second.coins;
+    const int take = std::min(limit, int(coins.size()));
+    std::partial_sort(coins.begin(), coins.begin() + take, coins.end());
+    CCoinControl control;
+    // No change is expected. Avoid reserving a public change address for the preview.
+    control.destShieldChange = to;
+    CAmount amount = 0;
+    for (int i = 0; i < take; ++i) {
+        control.Select(coins[i].second, coins[i].first);
+        amount += coins[i].first;
+    }
+
+    SaplingOperation operation(consensus, pwallet);
+    std::vector<SendManyRecipient> recipients;
+    recipients.emplace_back(to, amount, "", true);
+    auto result = operation.setCoinControl(&control)->setRecipients(recipients)->build(true);
+    if (!result) throw JSONRPCError(RPC_WALLET_ERROR, result.getError());
+    if (operation.getFinalTxRef()) throw JSONRPCError(RPC_INTERNAL_ERROR, "Unexpected signed fee estimate");
+    const CAmount fee = operation.getFee();
+    if (amount - fee < dust)
+        throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Sum %s minus fee %s is below the private dust limit",
+                                                      FormatMoney(amount), FormatMoney(fee)));
+
+    UniValue reply(UniValue::VOBJ);
+    if (!shielded) reply.pushKV("from", EncodeDestination(best->first));
+    reply.pushKV("coins", take);
+    reply.pushKV("amount", ValueFromAmount(amount));
+    reply.pushKV("fee", ValueFromAmount(fee));
+    reply.pushKV("received", ValueFromAmount(amount - fee));
+    reply.pushKV("remaining_coins", count - take);
+    reply.pushKV("remaining_amount", ValueFromAmount(total - amount));
+    reply.pushKV("skipped_deposits", deposits);
+    reply.pushKV("skipped_small", small);
+    if (!dryRun) {
+        operation.clearTx();
+        std::string txid;
+        result = operation.buildAndSend(txid);
+        if (!result) throw JSONRPCError(RPC_WALLET_ERROR, result.getError());
+        reply.pushKV("txid", txid);
+    }
+    return reply;
 }
 
 UniValue rawshieldsendmany(const JSONRPCRequest& request)
@@ -4875,6 +5053,7 @@ static const CRPCCommand commands[] =
     { "wallet",             "listshieldunspent",             &listshieldunspent,              false, {"minconf","maxconf","include_watchonly","addresses"} },
     { "wallet",             "rawshieldsendmany",             &rawshieldsendmany,              false, {"fromaddress","amounts","minconf","fee"} },
     { "wallet",             "shieldsendmany",                &shieldsendmany,                 false, {"fromaddress","amounts","minconf","fee","subtract_fee_from"} },
+    { "wallet",             "mergetoshieldaddress",          &mergetoshieldaddress,           false, {"from","toaddress","max_coins","max_amount","dry_run"} },
     { "wallet",             "listreceivedbyshieldaddress",   &listreceivedbyshieldaddress,    false, {"address","minconf"} },
     { "wallet",             "viewshieldtransaction",         &viewshieldtransaction,          false, {"txid"} },
     { "wallet",             "getsaplingnotescount",          &getsaplingnotescount,           false, {"minconf"} },

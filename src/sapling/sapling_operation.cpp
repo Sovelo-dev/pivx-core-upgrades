@@ -78,7 +78,7 @@ TxValues calculateTarget(const std::vector<SendManyRecipient>& recipients, const
     return txValues;
 }
 
-OperationResult SaplingOperation::build()
+OperationResult SaplingOperation::build(bool fOnlyFee)
 {
     bool isFromtAddress = false;
     bool isFromShielded = false;
@@ -254,6 +254,7 @@ OperationResult SaplingOperation::build()
     }
     // Done
     fee = nFeeRet;
+    if (fOnlyFee) return OperationResult(true);
 
     // Clear dummy signatures/proofs and add real ones
     txBuilder.ClearProofsAndSignatures();
